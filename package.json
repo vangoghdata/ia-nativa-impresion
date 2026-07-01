@@ -1,0 +1,61 @@
+{
+  "name": "ia-nativa-impresion",
+  "version": "1.0.11",
+  "description": "Agente de impresion de pedidos para IA Nativa (Windows)",
+  "author": "IA Nativa",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win",
+    "publish": "electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0",
+    "electron-log": "^5.2.0",
+    "electron-updater": "^6.3.9",
+    "koffi": "^2.9.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "cloud.ianativa.impresion",
+    "productName": "IA Nativa Impresion",
+    "artifactName": "IA-Nativa-Impresion-Setup.${ext}",
+    "files": [
+      "main.js",
+      "preload.js",
+      "printer.js",
+      "config.js",
+      "ui/**"
+    ],
+    "asarUnpack": [
+      "node_modules/koffi/**"
+    ],
+    "extraResources": [
+      { "from": "build/icon.png", "to": "icon.png" }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "IA Nativa Impresion"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "vangoghdata",
+        "repo": "ia-nativa-impresion",
+        "releaseType": "release"
+      }
+    ]
+  }
+}
