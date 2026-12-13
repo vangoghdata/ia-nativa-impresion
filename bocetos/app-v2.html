@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boceto · IA Nativa Impresión 2</title>
+<style>
+  :root { --indigo:#2541f5; --indigo-50:#eef2ff; --indigo-100:#dfe6ff; --borde:#e5e7eb; --gris:#6b7280; --texto:#111827; --ambar:#b45309; --ambar-50:#fffbeb; --ambar-200:#fde68a; --verde:#047857; --verde-50:#ecfdf5; --verde-200:#a7f3d0; --rojo:#b91c1c; --rojo-50:#fef2f2; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#eceef3; font-family:Inter, "Segoe UI", system-ui, sans-serif; color:var(--texto); font-size:14px; }
+  .pagina { max-width:1180px; margin:0 auto; padding:32px 24px 64px; }
+  .intro h1 { font-size:26px; margin:0 0 6px; }
+  .intro p { color:var(--gris); margin:0 0 4px; max-width:820px; line-height:1.5; }
+  .escena { margin-top:40px; }
+  .escena > h2 { font-size:17px; margin:0 0 4px; }
+  .escena > p.nota { color:var(--gris); margin:0 0 12px; max-width:860px; line-height:1.5; }
+  .ventana { background:#fff; border-radius:14px; box-shadow:0 10px 30px rgba(17,24,39,.12); overflow:hidden; border:1px solid #d9dce3; }
+  .barra-win { height:34px; display:flex; align-items:center; justify-content:space-between; padding:0 0 0 14px; background:#f8f9fb; border-bottom:1px solid var(--borde); font-size:12px; color:var(--gris); }
+  .barra-win .ctrl { display:flex; } .barra-win .ctrl span { width:44px; height:34px; display:grid; place-items:center; }
+  .cab { display:flex; align-items:center; justify-content:space-between; padding:14px 24px; border-bottom:1px solid var(--borde); }
+  .logo { display:flex; align-items:center; gap:10px; font-weight:700; }
+  .logo i { width:30px; height:30px; border-radius:50%; background:#111827; display:inline-block; position:relative; }
+  .logo i::before, .logo i::after { content:""; position:absolute; top:11px; width:6px; height:8px; background:#fff; border-radius:3px; } .logo i::before { left:8px; } .logo i::after { right:8px; }
+  .negocio { display:inline-flex; align-items:center; gap:8px; padding:5px 12px 5px 5px; border-radius:999px; background:var(--indigo-50); border:1px solid var(--indigo-100); font-weight:600; }
+  .negocio b { width:24px; height:24px; border-radius:50%; background:var(--indigo); color:#fff; display:grid; place-items:center; font-size:12px; }
+  .estado { display:inline-flex; align-items:center; gap:8px; padding:6px 12px; border-radius:999px; font-weight:600; font-size:13px; }
+  .estado::before { content:""; width:8px; height:8px; border-radius:50%; background:currentColor; }
+  .ok { background:var(--verde-50); color:var(--verde); } .sin { background:var(--ambar-50); color:var(--ambar); }
+  .cuerpo { padding:24px; }
+  .titulo { font-size:24px; font-weight:800; margin:0 0 4px; } .sub { color:#4b5563; margin:0 0 18px; }
+  .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap:20px; }
+  .card { border:1px solid var(--borde); border-radius:18px; padding:18px; background:#fff; }
+  .card h3 { margin:0 0 12px; font-size:15px; }
+  .fila { display:flex; align-items:center; justify-content:space-between; padding:10px 0; border-top:1px solid #f1f2f4; gap:12px; }
+  .fila:first-of-type { border-top:0; }
+  .muted { color:var(--gris); font-size:13px; }
+  .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; border-radius:999px; padding:10px 18px; font-weight:600; border:1px solid var(--borde); background:#fff; color:var(--texto); font-size:13px; }
+  .btn.pri { background:var(--indigo); color:#fff; border-color:var(--indigo); }
+  .btn.peq { padding:6px 12px; font-size:12px; }
+  .btn.grande { width:100%; padding:14px; font-size:15px; }
+  .chip { display:inline-block; padding:6px 12px; border-radius:999px; border:1px solid var(--borde); font-size:13px; margin-right:6px; }
+  .chip.on { background:var(--indigo-50); border-color:#96abff; color:#1b2ba6; font-weight:600; }
+  .campo { background:#f3f4f6; border:1px solid var(--borde); border-radius:12px; padding:11px 13px; color:#9ca3af; margin-top:8px; }
+  .campo.lleno { color:var(--texto); background:#fff; }
+  .toggle { width:38px; height:22px; border-radius:999px; background:var(--indigo); position:relative; flex:none; }
+  .toggle::after { content:""; position:absolute; right:3px; top:3px; width:16px; height:16px; border-radius:50%; background:#fff; }
+  .toggle.off { background:#d1d5db; } .toggle.off::after { right:auto; left:3px; }
+  .aviso { border-radius:14px; padding:12px 16px; display:flex; gap:12px; align-items:flex-start; margin-bottom:18px; line-height:1.45; }
+  .aviso.ambar { background:var(--ambar-50); border:1px solid var(--ambar-200); color:#78350f; }
+  .aviso.verde { background:var(--verde-50); border:1px solid var(--verde-200); color:#064e3b; }
+  .aviso.indigo { background:var(--indigo-50); border:1px solid var(--indigo-100); color:#1c2a80; }
+  .aviso strong { display:block; }
+  .pos { display:grid; grid-template-columns: 1.45fr 1fr; gap:22px; }
+  .buscar { border:1px solid var(--borde); border-radius:999px; padding:11px 16px; color:#9ca3af; margin-bottom:12px; }
+  .prod { display:flex; align-items:center; justify-content:space-between; border:1px solid var(--borde); border-radius:16px; padding:12px 14px; margin-top:8px; box-shadow:0 1px 2px rgba(0,0,0,.04); }
+  .mas { width:30px; height:30px; border-radius:50%; background:var(--indigo); color:#fff; display:grid; place-items:center; font-weight:700; }
+  .precio { color:var(--indigo); font-weight:600; margin-right:10px; }
+  .cat { font-weight:600; color:#374151; margin:14px 0 2px; font-size:13px; }
+  .linea { display:flex; justify-content:space-between; padding:6px 0; }
+  .total { display:flex; justify-content:space-between; align-items:baseline; padding-top:10px; border-top:1px solid var(--borde); margin-top:8px; }
+  .total b { font-size:26px; }
+  .seg { display:grid; grid-template-columns:repeat(3,1fr); border:1px solid var(--borde); border-radius:14px; padding:4px; margin:12px 0 4px; text-align:center; font-weight:600; }
+  .seg span { padding:8px; border-radius:10px; } .seg .on { background:var(--indigo); color:#fff; }
+  .factura { border:1px solid #96abff; background:#f8f9ff; border-radius:14px; padding:12px; margin-top:10px; }
+  .factura .grid { display:grid; grid-template-columns: 110px 1fr; gap:0 8px; }
+  .tabs { display:flex; gap:6px; margin-bottom:16px; }
+  .tag { display:inline-block; padding:3px 9px; border-radius:999px; font-size:12px; font-weight:600; }
+  .tag.ambar { background:var(--ambar-50); color:var(--ambar); border:1px solid var(--ambar-200); }
+  .tag.verde { background:var(--verde-50); color:var(--verde); border:1px solid var(--verde-200); }
+  .tag.rojo { background:var(--rojo-50); color:var(--rojo); border:1px solid #fecaca; }
+  .tag.gris { background:#f3f4f6; color:#4b5563; border:1px solid var(--borde); }
+  table { width:100%; border-collapse:collapse; }
+  th { text-align:left; font-size:12px; color:var(--gris); font-weight:600; padding:8px 10px; border-bottom:1px solid var(--borde); }
+  td { padding:11px 10px; border-bottom:1px solid #f1f2f4; vertical-align:middle; }
+  .ticket { font-family:Consolas, monospace; font-size:12px; background:#fff; border:1px dashed #cbd5e1; padding:12px 14px; width:270px; line-height:1.4; white-space:pre; }
+  .bloqueado { opacity:.55; }
+  .leyenda { display:flex; gap:20px; flex-wrap:wrap; margin-top:10px; }
+</style>
+</head>
+<body>
+<div class="pagina">
+  <div class="intro">
+    <h1>IA Nativa Impresión 2 · boceto</h1>
+    <p>La app del PC con la cara del panel. Con internet, solo imprime: los pedidos se toman en el panel. Sin internet, se abre un POS sencillo con la última copia guardada del menú, imprime sin internet y envía todo al panel cuando vuelve la conexión.</p>
+  </div>
+
+  <!-- 1. Con internet -->
+  <section class="escena">
+    <h2>1 · Con internet: la app solo imprime</h2>
+    <p class="nota">Lo de siempre, con la cara del panel. Abajo, la copia para cuando no haya internet se guarda sola. El POS de la app está apagado: los pedidos se toman en el panel.</p>
+    <div class="ventana">
+      <div class="barra-win"><span>IA Nativa Impresión</span><div class="ctrl"><span>—</span><span>▢</span><span>✕</span></div></div>
+      <div class="cab">
+        <div class="logo"><i></i> IA Nativa Impresión</div>
+        <div style="display:flex;gap:10px;align-items:center"><span class="negocio"><b>A</b>Asados Edilson</span><span class="estado ok">Con internet · imprimiendo</span></div>
+      </div>
+      <div class="cuerpo">
+        <div class="grid2">
+          <div class="card">
+            <h3>Impresora</h3>
+            <div class="fila"><div><div>EPSON TM-T20III</div><div class="muted">Papel de 80 mm · comanda y cuenta</div></div><span class="btn peq">Cambiar</span></div>
+            <div class="fila"><div><div>Imprimir en este PC</div><div class="muted">Los pedidos del panel, del POS y del chatbot salen aquí.</div></div><span class="toggle"></span></div>
+            <div class="fila"><div><div>Separar por estación</div><div class="muted">Cocina y bar en tickets distintos.</div></div><span class="toggle off"></span></div>
+            <div style="display:flex;gap:8px;margin-top:10px"><span class="btn">Imprimir prueba</span><span class="btn">Diseñar ticket</span></div>
+          </div>
+          <div class="card">
+            <h3>Últimos pedidos impresos</h3>
+            <div class="fila"><div><b>#41</b> Mesa 4 · $54.000<div class="muted">7:38 p. m.</div></div><div><span class="tag verde">Impreso</span> <span class="btn peq">Reimprimir</span></div></div>
+            <div class="fila"><div><b>#40</b> Domicilio · $38.500<div class="muted">7:31 p. m.</div></div><div><span class="tag verde">Impreso</span> <span class="btn peq">Reimprimir</span></div></div>
+            <div class="fila"><div><b>#39</b> Recoge · $12.000<div class="muted">7:22 p. m.</div></div><div><span class="tag verde">Impreso</span> <span class="btn peq">Reimprimir</span></div></div>
+          </div>
+        </div>
+        <div class="card" style="margin-top:20px;display:flex;justify-content:space-between;align-items:center;gap:20px">
+          <div>
+            <h3 style="margin-bottom:4px">Para cuando no haya internet</h3>
+            <div class="muted">Copia guardada hace 2 min: 24 productos, 6 mesas abiertas, zonas de domicilio y datos de facturación.</div>
+            <div class="muted">Si se va el internet, aquí se abre un POS para seguir tomando pedidos.</div>
+          </div>
+          <div style="display:flex;gap:8px;flex:none"><span class="btn bloqueado" title="Solo se usa sin internet">Tomar pedido sin internet</span><span class="btn pri">Abrir el panel</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Sin internet: POS -->
+  <section class="escena">
+    <h2>2 · Se fue el internet: POS con la copia guardada</h2>
+    <p class="nota">La app cambia sola a esta pantalla. Es la misma forma del POS del panel. Sirve igual si el PC se prende sin internet: usa la copia que quedó guardada la última vez. El pedido sale impreso de una.</p>
+    <div class="ventana">
+      <div class="barra-win"><span>IA Nativa Impresión</span><div class="ctrl"><span>—</span><span>▢</span><span>✕</span></div></div>
+      <div class="cab">
+        <div class="logo"><i></i> IA Nativa Impresión</div>
+        <div style="display:flex;gap:10px;align-items:center"><span class="negocio"><b>A</b>Asados Edilson</span><span class="estado sin">Sin internet · 2 pedidos por enviar</span></div>
+      </div>
+      <div class="cuerpo">
+        <div class="aviso ambar"><span>⚠</span><div><strong>Sin internet desde las 7:42 p. m.</strong>Sigue tomando pedidos aquí. Se imprimen ya y se envían al panel cuando vuelva la conexión. Menú guardado hoy a las 7:40 p. m.</div></div>
+        <div class="tabs"><span class="chip on">Tomar pedido</span><span class="chip">Pedidos sin enviar (2)</span><span class="chip">Impresora</span></div>
+        <div class="pos">
+          <div>
+            <div class="buscar">🔍&nbsp; Buscar producto</div>
+            <span class="chip on">Todo</span><span class="chip">Bebidas</span><span class="chip">Hamburguesas</span><span class="chip">Asados</span>
+            <div class="cat">Hamburguesas</div>
+            <div class="prod"><span>Hamburguesa clásica</span><span style="display:flex;align-items:center"><span class="precio">$25.000</span><span class="mas">+</span></span></div>
+            <div class="prod"><span>Hamburguesa doble</span><span style="display:flex;align-items:center"><span class="precio">$32.000</span><span class="mas">+</span></span></div>
+            <div class="cat">Bebidas</div>
+            <div class="prod"><span>Coca Cola 400 ml</span><span style="display:flex;align-items:center"><span class="precio">$4.000</span><span class="mas">+</span></span></div>
+            <div class="prod bloqueado"><span>Limonada de coco <span class="tag gris">Agotado</span></span><span style="display:flex;align-items:center"><span class="precio">$9.000</span><span class="mas">+</span></span></div>
+          </div>
+          <div class="card">
+            <h3>Pedido</h3>
+            <div class="linea"><span>2 × Hamburguesa clásica<div class="muted">Término medio</div></span><span>$50.000</span></div>
+            <div class="linea"><span>1 × Coca Cola 400 ml</span><span>$4.000</span></div>
+            <div class="total"><span>Total</span><b>$54.000</b></div>
+            <div class="seg"><span>Recoge</span><span class="on">Mesa</span><span>Domicilio</span></div>
+            <div class="campo lleno">Mesa 7</div>
+            <div class="fila" style="margin-top:6px"><div><div><b>Factura electrónica</b></div><div class="muted">Se envía a la DIAN cuando vuelva el internet.</div></div><span class="toggle"></span></div>
+            <div class="factura">
+              <div class="grid"><div class="campo lleno">CC</div><div class="campo lleno">1.020.456.789</div></div>
+              <div class="campo lleno">Laura Gómez</div>
+              <div class="campo lleno">laura@correo.com</div>
+              <div class="muted" style="margin-top:8px">Si ya le facturaste antes, se llenan solos con la cédula.</div>
+            </div>
+            <div style="margin-top:12px"><span class="btn pri grande">Crear pedido e imprimir</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="leyenda">
+      <div><div class="muted" style="margin-bottom:6px">Así sale el ticket del cliente:</div>
+<div class="ticket">      ASADOS EDILSON
+   Pedido S-3 · Mesa 7
+   13/12/2026 7:51 p. m.
+--------------------------------
+2 Hamburguesa clásica  $50.000
+  Término medio
+1 Coca Cola 400 ml      $4.000
+--------------------------------
+TOTAL                  $54.000
+
+Factura electrónica a nombre de
+Laura Gómez: llega a su correo
+cuando vuelva el internet.</div></div>
+      <div class="card" style="max-width:520px">
+        <h3>Qué se puede hacer sin internet</h3>
+        <div class="muted" style="line-height:1.7">✓ Pedidos para recoger, mesa y domicilio, con opciones, notas y cupones guardados.<br>✓ Sumar productos a una mesa abierta: sale la comanda de la adición.<br>✓ Factura electrónica: se toman los datos y se envía al volver el internet.<br>✓ Reimprimir los pedidos de hoy.<br>✗ Cobrar, cerrar caja y lo demás del panel: cuando vuelva el internet.<br>✗ El chatbot de WhatsApp y los celulares de los meseros no reciben pedidos sin internet.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Pedidos sin enviar -->
+  <section class="escena">
+    <h2>3 · Pedidos sin enviar</h2>
+    <p class="nota">Lo que se hizo sin internet. Se guarda en el PC aunque se apague o se vaya la luz, hasta que el panel lo recibe.</p>
+    <div class="ventana">
+      <div class="barra-win"><span>IA Nativa Impresión</span><div class="ctrl"><span>—</span><span>▢</span><span>✕</span></div></div>
+      <div class="cab">
+        <div class="logo"><i></i> IA Nativa Impresión</div>
+        <div style="display:flex;gap:10px;align-items:center"><span class="negocio"><b>A</b>Asados Edilson</span><span class="estado sin">Sin internet · 3 pedidos por enviar</span></div>
+      </div>
+      <div class="cuerpo">
+        <div class="tabs"><span class="chip">Tomar pedido</span><span class="chip on">Pedidos sin enviar (3)</span><span class="chip">Impresora</span></div>
+        <table>
+          <tr><th>Pedido</th><th>Hora</th><th>Entrega</th><th>Total</th><th>Factura</th><th>Estado</th><th></th></tr>
+          <tr><td><b>S-1</b></td><td>7:45 p. m.</td><td>Recoge · Andrés</td><td>$12.000</td><td><span class="muted">No</span></td><td><span class="tag ambar">Por enviar</span></td><td><span class="btn peq">Reimprimir</span></td></tr>
+          <tr><td><b>S-2</b></td><td>7:48 p. m.</td><td>Mesa 4 · adición</td><td>$8.000</td><td><span class="muted">No</span></td><td><span class="tag ambar">Por enviar</span></td><td><span class="btn peq">Reimprimir</span></td></tr>
+          <tr><td><b>S-3</b></td><td>7:51 p. m.</td><td>Mesa 7</td><td>$54.000</td><td>Laura Gómez</td><td><span class="tag ambar">Por enviar</span></td><td><span class="btn peq">Reimprimir</span></td></tr>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. Volvió el internet -->
+  <section class="escena">
+    <h2>4 · Volvió el internet: se envía todo solo</h2>
+    <p class="nota">Apenas hay conexión, los pedidos pasan al panel con su número de siempre y las facturas se envían a la DIAN. La app vuelve sola a solo imprimir.</p>
+    <div class="ventana">
+      <div class="barra-win"><span>IA Nativa Impresión</span><div class="ctrl"><span>—</span><span>▢</span><span>✕</span></div></div>
+      <div class="cab">
+        <div class="logo"><i></i> IA Nativa Impresión</div>
+        <div style="display:flex;gap:10px;align-items:center"><span class="negocio"><b>A</b>Asados Edilson</span><span class="estado ok">Con internet · imprimiendo</span></div>
+      </div>
+      <div class="cuerpo">
+        <div class="aviso verde"><span>✓</span><div><strong>Volvió el internet a las 8:27 p. m.</strong>Se enviaron 3 pedidos al panel y 1 factura electrónica a la DIAN. Desde ahora los pedidos se toman en el panel.</div></div>
+        <table>
+          <tr><th>Sin internet</th><th>En el panel</th><th>Entrega</th><th>Total</th><th>Factura</th><th>Estado</th></tr>
+          <tr><td>S-1</td><td><b>#42</b></td><td>Recoge · Andrés</td><td>$12.000</td><td><span class="muted">No</span></td><td><span class="tag verde">Enviado</span></td></tr>
+          <tr><td>S-2</td><td><b>#43</b></td><td>Mesa 4 · adición</td><td>$8.000</td><td><span class="muted">No</span></td><td><span class="tag verde">Enviado</span></td></tr>
+          <tr><td>S-3</td><td><b>#44</b></td><td>Mesa 7</td><td>$54.000</td><td>SETP 1290</td><td><span class="tag verde">Enviado · factura aceptada</span></td></tr>
+        </table>
+        <div class="aviso indigo" style="margin-top:18px;margin-bottom:0"><span>ⓘ</span><div><strong>Si algo no se puede enviar</strong>Por ejemplo, la DIAN no acepta una factura: el pedido queda en el panel y la factura aparece en Facturación para corregirla. Nada se borra del PC hasta que el panel lo recibe.</div></div>
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>
