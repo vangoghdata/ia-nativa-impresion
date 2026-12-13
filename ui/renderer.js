@@ -20,18 +20,28 @@ function pintar(s) {
   pill.innerHTML = `<span class="dot ${activo ? 'on' : 'off'}"></span> ${activo ? 'Imprimiendo' : 'Inactivo'}`;
   $('btnActivar').classList.toggle('hide', !!s.imprimirAqui);
   $('btnDesactivar').classList.toggle('hide', !s.imprimirAqui);
+  if (s.anchoMM) $('selAncho').value = String(s.anchoMM);
+  if (s.modo) $('selModo').value = s.modo;
+  $('chkFraccionar').checked = !!s.fraccionar;
+  // El logo ahora se muestra u oculta en el diseno de cada papel.
+  $('logoEstado').textContent = s.logoActivo && s.logoUrl && !s.logoListo ? 'El logo se esta preparando.' : '';
 }
 
 function pintarUpdate(u) {
   const bar = $('updateBar'), text = $('updateText'), btn = $('btnInstall');
   bar.classList.remove('ready'); btn.classList.add('hide');
+  clearTimeout(window.__updHide);
   let show = true;
   switch (u.state) {
-    case 'checking': text.textContent = 'Buscando actualizaciones...'; break;
+    case 'checking': if (!u.manual) { show = false; break; } text.textContent = 'Buscando actualizaciones...'; break;
     case 'available': text.textContent = `Descargando nueva version ${u.version || ''}...`; break;
     case 'downloading': text.textContent = `Descargando actualizacion... ${u.percent ?? 0}%`; break;
     case 'ready': bar.classList.add('ready'); text.textContent = `Actualizacion ${u.version || ''} lista.`; btn.classList.remove('hide'); break;
-    case 'error': text.textContent = 'No se pudo actualizar: ' + (u.message || ''); break;
+    case 'none':
+      if (!u.manual) { show = false; break; }
+      bar.classList.add('ready'); text.textContent = 'Estas en la ultima version.';
+      window.__updHide = setTimeout(() => bar.classList.add('hide'), 4000); break;
+    case 'error': if (!u.manual) { show = false; break; } text.textContent = 'No se pudo buscar actualizaciones: ' + (u.message || ''); break;
     default: show = false;
   }
   bar.classList.toggle('hide', !show);
@@ -150,6 +160,10 @@ $('btnTest').onclick = async () => {
 };
 $('btnCheck').onclick = () => window.api.checkUpdate();
 $('btnInstall').onclick = () => window.api.installUpdate();
+$('selAncho').onchange = (e) => window.api.selectAncho(e.target.value);
+$('selModo').onchange = (e) => window.api.selectModo(e.target.value);
+$('chkFraccionar').onchange = (e) => window.api.selectFraccionar(e.target.checked);
+$('btnDisenar').onclick = () => window.api.abrirDiseno();
 
 window.api.onStatus(async (s) => {
   const eraLogueado = estado.loggedIn;

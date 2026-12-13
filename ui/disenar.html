@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Diseño de los tickets</title>
+<style>
+  :root {
+    --indigo:#4f46e5; --indigo2:#6366f1; --bg:#0b1020; --card:#111827; --card2:#0e1424;
+    --line:rgba(255,255,255,.1); --line2:rgba(255,255,255,.06); --txt:#e5e7eb; --mut:#9ca3af; --mut2:#6b7280;
+    --green:#22c55e; --red:#ef4444; --amber:#f59e0b;
+  }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; font-family:system-ui,Segoe UI,sans-serif; background:var(--bg); color:var(--txt); display:flex; flex-direction:column; }
+  button { font:inherit; color:inherit; cursor:pointer; }
+  button:disabled { cursor:default; opacity:.45; }
+
+  /* ---------- barra superior ---------- */
+  .top { display:flex; align-items:center; gap:16px; padding:14px 20px; border-bottom:1px solid var(--line); flex-shrink:0; }
+  .top h1 { font-size:16px; margin:0; font-weight:650; }
+  .top .rest { font-size:12px; color:var(--mut); margin-top:2px; }
+  .tabs { display:flex; background:var(--card2); border:1px solid var(--line); border-radius:12px; padding:3px; margin-left:auto; }
+  .tabs button { border:none; background:transparent; padding:8px 16px; border-radius:9px; font-size:13px; font-weight:600; color:var(--mut); }
+  .tabs button.on { background:var(--indigo); color:#fff; }
+  .guardado { font-size:12px; min-width:112px; text-align:right; color:var(--mut2); }
+  .guardado.ok { color:#86efac; } .guardado.err { color:#fca5a5; }
+
+  /* ---------- cuerpo ---------- */
+  .main { flex:1; min-height:0; display:grid; grid-template-columns:minmax(420px,1fr) 440px; }
+  .izq { overflow-y:auto; padding:18px 20px 40px; border-right:1px solid var(--line); }
+  .der { overflow-y:auto; padding:18px 20px 30px; background:#0a0e1c; }
+  .titulo { font-size:13px; font-weight:650; margin:0 0 2px; }
+  .ayuda { font-size:12px; color:var(--mut); margin:0 0 12px; line-height:1.45; }
+
+  /* ---------- lista de bloques ---------- */
+  .lista { display:flex; flex-direction:column; gap:6px; }
+  .fila { background:var(--card); border:1px solid var(--line); border-radius:12px; transition:border-color .12s, opacity .12s; }
+  .fila.oculta .cab .nom, .fila.oculta .cab .res { opacity:.45; }
+  .fila.abierta { border-color:rgba(99,102,241,.6); }
+  .fila.arrastrando { opacity:.4; }
+  .fila.antes { box-shadow:0 -3px 0 0 var(--indigo2); }
+  .fila.despues { box-shadow:0 3px 0 0 var(--indigo2); }
+  .cab { display:flex; align-items:center; gap:10px; padding:8px 10px 8px 6px; }
+  .asa { width:22px; height:30px; display:flex; align-items:center; justify-content:center; color:var(--mut2); cursor:grab; border-radius:6px; flex-shrink:0; font-size:15px; user-select:none; }
+  .asa:hover { background:rgba(255,255,255,.05); color:var(--mut); }
+  .cuerpoFila { flex:1; min-width:0; cursor:pointer; padding:2px 0; }
+  .nom { font-size:13px; font-weight:550; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .res { font-size:11.5px; color:var(--mut); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px; }
+  .ico { width:28px; height:28px; border:none; background:transparent; border-radius:7px; color:var(--mut); display:flex; align-items:center; justify-content:center; flex-shrink:0; font-size:12px; }
+  .ico:hover:not(:disabled) { background:rgba(255,255,255,.07); color:var(--txt); }
+  .chev { transition:transform .15s; }
+  .fila.abierta .chev { transform:rotate(90deg); }
+
+  /* interruptor */
+  .sw { position:relative; width:34px; height:20px; flex-shrink:0; }
+  .sw input { position:absolute; inset:0; opacity:0; margin:0; cursor:pointer; z-index:1; }
+  .sw span { position:absolute; inset:0; border-radius:999px; background:#374151; transition:background .15s; }
+  .sw span::after { content:''; position:absolute; top:3px; left:3px; width:14px; height:14px; border-radius:50%; background:#fff; transition:transform .15s; }
+  .sw input:checked + span { background:var(--indigo); }
+  .sw input:checked + span::after { transform:translateX(14px); }
+  .sw input:focus-visible + span { outline:2px solid var(--indigo2); outline-offset:2px; }
+
+  /* panel de opciones */
+  .panel { border-top:1px solid var(--line2); padding:12px 14px 14px 44px; display:grid; gap:12px; }
+  .op { display:grid; grid-template-columns:96px 1fr; align-items:center; gap:10px; }
+  .op > label { font-size:12px; color:var(--mut); }
+  .op > .seg, .op > .chips { justify-self:start; }
+  .nota { font-size:11.5px; color:var(--mut); line-height:1.45; }
+  .seg { display:inline-flex; background:var(--card2); border:1px solid var(--line); border-radius:9px; padding:2px; flex-wrap:wrap; }
+  .seg button { border:none; background:transparent; padding:6px 11px; border-radius:7px; font-size:12px; color:var(--mut); }
+  .seg button.on { background:rgba(99,102,241,.22); color:#fff; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; }
+  .chip { border:1px solid var(--line); background:var(--card2); border-radius:8px; padding:6px 11px; font-size:12px; color:var(--mut); }
+  .chip.on { border-color:rgba(99,102,241,.6); background:rgba(99,102,241,.18); color:#fff; }
+  .chip b { font-weight:800; } .chip u { text-decoration:underline; }
+  .chk { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--txt); cursor:pointer; }
+  .chk input { accent-color:var(--indigo); width:15px; height:15px; margin:0; }
+  textarea { width:100%; resize:vertical; min-height:56px; background:var(--card2); color:var(--txt); border:1px solid var(--line); border-radius:9px; padding:8px 10px; font:13px/1.4 system-ui,Segoe UI,sans-serif; outline:none; }
+  textarea:focus { border-color:var(--indigo); }
+  .acciones { display:flex; gap:8px; flex-wrap:wrap; }
+  .btn-sm { border:1px solid var(--line); background:transparent; border-radius:8px; padding:6px 11px; font-size:12px; color:var(--mut); }
+  .btn-sm:hover { color:var(--txt); border-color:rgba(255,255,255,.2); }
+  .btn-sm.peligro:hover { color:#fca5a5; border-color:rgba(239,68,68,.4); }
+  .sub { border-top:1px solid var(--line2); padding-top:10px; display:grid; gap:10px; }
+  .sub .tt { font-size:12px; font-weight:600; color:var(--txt); }
+
+  .agregar { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  .agregar button { border:1px dashed rgba(255,255,255,.18); background:transparent; border-radius:10px; padding:9px 14px; font-size:12.5px; color:var(--mut); }
+  .agregar button:hover { border-color:var(--indigo2); color:var(--txt); }
+
+  /* ---------- vista previa ---------- */
+  .vcab { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:4px; }
+  .papelWrap { margin:16px auto 0; width:max-content; max-width:100%; filter:drop-shadow(0 10px 24px rgba(0,0,0,.45)); }
+  .papel { background:#fff; border-radius:6px 6px 0 0; overflow:hidden; }
+  .papel iframe { display:block; border:0; width:380px; max-width:100%; }
+  .corte { height:12px; background:
+      linear-gradient(135deg, #fff 6px, transparent 0) 0 0 / 12px 12px repeat-x,
+      linear-gradient(-135deg, #fff 6px, transparent 0) 0 0 / 12px 12px repeat-x; }
+  .pie { margin-top:22px; display:grid; gap:8px; }
+  .btn { border:none; border-radius:10px; padding:11px 14px; font-size:13.5px; font-weight:600; }
+  .btn-primary { background:var(--indigo); color:#fff; }
+  .btn-primary:hover:not(:disabled) { background:var(--indigo2); }
+  .btn-ghost { background:transparent; color:var(--mut); border:1px solid var(--line); }
+  .btn-ghost:hover { color:var(--txt); }
+  .msg { font-size:12px; color:var(--mut); min-height:16px; text-align:center; }
+  .msg.err { color:#fca5a5; } .msg.ok { color:#86efac; }
+  .cargando { padding:40px; color:var(--mut); font-size:13px; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div>
+      <h1>Diseño de los tickets</h1>
+      <div class="rest" id="rest">&nbsp;</div>
+    </div>
+    <div class="tabs" role="tablist">
+      <button id="tabComanda" class="on" role="tab" aria-selected="true">Comanda de cocina</button>
+      <button id="tabCuenta" role="tab" aria-selected="false">Cuenta del cliente</button>
+    </div>
+    <div class="guardado" id="guardado" aria-live="polite"></div>
+  </div>
+
+  <div class="main">
+    <div class="izq">
+      <p class="titulo" id="tituloLista">Qué sale en la comanda y en qué orden</p>
+      <p class="ayuda">Arrastra <b>⠿</b> o usa las flechas para cambiar el orden. El interruptor muestra u oculta. Toca un renglón —aquí o en la vista previa— para cambiar su tamaño.</p>
+      <div class="lista" id="lista"><div class="cargando">Cargando…</div></div>
+      <div class="agregar">
+        <button data-nuevo="texto">＋ Texto libre</button>
+        <button data-nuevo="linea">＋ Línea</button>
+        <button data-nuevo="espacio">＋ Espacio</button>
+      </div>
+    </div>
+
+    <div class="der">
+      <div class="vcab">
+        <p class="titulo" style="margin:0">Vista previa</p>
+        <div class="seg" id="segEntrega" aria-label="Ver un pedido de">
+          <button data-ent="mesa" class="on">Mesa</button>
+          <button data-ent="domicilio">Domicilio</button>
+          <button data-ent="recoger">Recoger</button>
+        </div>
+      </div>
+      <p class="ayuda" id="ayudaVista">Así sale en papel de 80 mm.</p>
+      <div class="papelWrap">
+        <div class="papel"><iframe id="vista" title="Vista previa del ticket"></iframe></div>
+        <div class="corte"></div>
+      </div>
+      <div class="pie">
+        <button id="btnPrueba" class="btn btn-primary">Imprimir prueba</button>
+        <button id="btnRestaurar" class="btn btn-ghost">Volver al diseño original</button>
+        <div class="msg" id="msg"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="../plantilla.js"></script>
+  <script src="disenar.js"></script>
+</body>
+</html>

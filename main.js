@@ -1,14 +1,10 @@
 // =====================================================================
 //  IA Nativa - App de impresion (Electron, Windows)
-//  - Login con Google (sesion persistente).
-//  - El dueño elige su restaurante y su impresora USB.
-//  - Realtime + barrido de respaldo. Columna impreso evita perder/duplicar.
-//  - Impresion nativa (winspool via koffi): sin PowerShell, mas rapida.
-//  - Auto-actualizaciones (electron-updater) + logs (electron-log).
-//  - Vive en la bandeja y arranca con Windows.
+//  Impresion nativa RAW (koffi) para termicas ESC/POS  +  modo Documento
+//  (driver de Windows / PDF) para el resto. 58mm y 80mm. Realtime + barrido.
+//  Reintentos con aviso. Panel de ultimos pedidos. Auto-actualizaciones.
 // =====================================================================
 
-// WebSocket para que Realtime funcione en el proceso main de Electron
 globalThis.WebSocket = globalThis.WebSocket || require('ws');
 
 const { app, BrowserWindow, Tray, Menu, ipcMain, shell, nativeImage, Notification } = require('electron');
@@ -22,8 +18,10 @@ const { autoUpdater } = require('electron-updater');
 const { createClient } = require('@supabase/supabase-js');
 const { printRaw } = require('./printer');
 const { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, REDIRECT_PORT } = require('./config');
+// Que sale en la comanda y en la cuenta, en que orden y con que estilo. Es
+// el mismo modulo que usa la ventana de diseno para la vista previa.
+const Plantilla = require('./plantilla');
 
-// ---- logs a archivo + consola (utiles para dar soporte a los clientes) ----
 log.transports.file.level = 'info';
 log.transports.console.level = 'info';
 Object.assign(console, { log: log.info, info: log.info, warn: log.warn, error: log.error });
@@ -32,32 +30,45 @@ autoUpdater.autoDownload = true;
 autoUpdater.autoInstallOnAppQuit = true;
 
 const REDIRECT_URL = `http://localhost:${REDIRECT_PORT}/callback`;
-const ANCHO = 48;
+const UMBRAL_ALERTA = 3;
+const fallosNotificados = new Set();
 
-let tray = null;
-let win = null;
-
+let tray = null, win = null;
 let printerName = null;
 let restauranteId = null;
 let restauranteNombre = '';
 let imprimirAqui = false;
+let anchoMM = 80;          // 58 o 80
+let modo = 'raw';          // 'raw' (termica ESC/POS) o 'documento' (driver/PDF)
+let fraccionar = true;     // un ticket (y un corte) por estacion
+let logoEscala = 0.6;      // 0.4 / 0.6 / 0.85 del ancho del papel
 
-let corriendo = false;
-let pollTimer = null;
-let realtimeChannel = null;
+// Diseno de los dos papeles, por restaurante: { [restauranteId]: { comanda, cuenta } }.
+// Va por restaurante porque una misma PC puede cambiar de restaurante, y el
+// diseno de uno no tiene por que ser el del otro.
+let plantillasPorRest = {};
+// Lo que habia antes de las plantillas (estilos, logo y precio en cocina).
+// Solo se lee para armar el primer diseno: asi, al actualizar, cada
+// restaurante sigue imprimiendo igual que ayer.
+let previo = {};
+let ventanaDiseno = null;
+let logoBuf = null;        // bytes ESC/POS del logo YA convertidos (listos para pegar)
+let logoClave = null;      // url|ancho|escala con que se preparo el cache
+let logoUrl = null;        // ultima url conocida (para el modo documento)
+let ANCHO = 48;            // columnas segun ancho (80mm=48, 58mm=32)
+
+let corriendo = false, pollTimer = null, realtimeChannel = null, nombreTimer = null;
 let updateState = { state: 'idle' };
-
-const UMBRAL_ALERTA = 3;              // tras 3 fallos, avisa (pero sigue reintentando)
-const fallosNotificados = new Set();  // para no repetir la notificacion del mismo pedido
+let manualCheck = false;
 
 const userData = app.getPath('userData');
 const SESSION_FILE = path.join(userData, 'session.json');
 const CONFIG_FILE = path.join(userData, 'config.json');
-const ICON_PATH = app.isPackaged
-  ? path.join(process.resourcesPath, 'icon.png')
-  : path.join(__dirname, 'build', 'icon.png');
+const ICON_PATH = app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, 'build', 'icon.png');
 
-// ---------- almacenamiento en archivo ----------
+function colsPorAncho() { return anchoMM === 58 ? 32 : 48; }
+
+// ---------- almacenamiento ----------
 function readJson(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } }
 function writeJson(file, obj) { try { fs.writeFileSync(file, JSON.stringify(obj)); } catch (e) { console.error(e); } }
 
@@ -70,27 +81,61 @@ const fileStorage = {
 const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storage: fileStorage },
 });
-
 supabase.auth.onAuthStateChange((_e, session) => {
   if (session && session.access_token) supabase.realtime.setAuth(session.access_token);
   sendStatus();
 });
 
-// ---------- config local ----------
 function loadConfig() {
   const c = readJson(CONFIG_FILE);
   restauranteId = c.restauranteId ?? null;
   restauranteNombre = c.restauranteNombre ?? '';
   printerName = c.printerName ?? null;
   imprimirAqui = c.imprimirAqui ?? false;
+  anchoMM = c.anchoMM ?? 80;
+  modo = c.modo ?? 'raw';
+  fraccionar = c.fraccionar ?? true;
+  logoEscala = c.logoEscala ?? 0.6;
+  previo = { estilos: c.estilos, logoActivo: c.logoActivo, logoCocina: c.logoCocina, precioCocina: c.precioCocina };
+  plantillasPorRest = c.plantillas || {};
+  ANCHO = colsPorAncho();
 }
 function saveConfig() {
   const c = readJson(CONFIG_FILE);
-  c.restauranteId = restauranteId;
-  c.restauranteNombre = restauranteNombre;
-  c.printerName = printerName;
-  c.imprimirAqui = imprimirAqui;
+  // Los campos viejos (estilos, logoCocina...) se quedan en el archivo sin
+  // tocar: si hubiera que volver a la version anterior, siguen ahi.
+  Object.assign(c, { restauranteId, restauranteNombre, printerName, imprimirAqui, anchoMM, modo, fraccionar, logoEscala, plantillas: plantillasPorRest });
   writeJson(CONFIG_FILE, c);
+}
+
+// ---------- plantillas ----------
+const claveRest = () => String(restauranteId || 'general');
+
+/** Diseno vigente de un papel. La primera vez se arma con lo de antes. */
+function plantillaDe(tipo) {
+  const k = claveRest();
+  const t = tipo === 'cuenta' ? 'cuenta' : 'comanda';
+  const guardadas = plantillasPorRest[k] || {};
+  if (!guardadas[t]) {
+    plantillasPorRest[k] = { ...guardadas, [t]: Plantilla.porDefecto(t, previo) };
+    saveConfig();
+  }
+  return Plantilla.normalizar(plantillasPorRest[k][t], t);
+}
+
+function guardarPlantilla(tipo, pl) {
+  const t = tipo === 'cuenta' ? 'cuenta' : 'comanda';
+  const limpia = Plantilla.normalizar(pl, t);
+  const k = claveRest();
+  plantillasPorRest[k] = { ...(plantillasPorRest[k] || {}), [t]: limpia };
+  saveConfig();
+  return limpia;
+}
+
+// El logo se descarga solo si algun papel lo usa.
+function logoNecesario() {
+  return ['comanda', 'cuenta'].some((t) =>
+    plantillaDe(t).bloques.some((b) => b.tipo === 'logo' && b.visible));
 }
 function getDeviceId() {
   const c = readJson(CONFIG_FILE);
@@ -103,12 +148,26 @@ function getDeviceId() {
 // ---------- ventana + bandeja ----------
 function createWindow() {
   win = new BrowserWindow({
-    width: 470, height: 700, resizable: false, show: false, icon: ICON_PATH,
+    width: 470, height: 760, resizable: false, show: false, icon: ICON_PATH,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   win.removeMenu();
   win.loadFile(path.join(__dirname, 'ui', 'index.html'));
   win.on('close', (e) => { if (!app.isQuitting) { e.preventDefault(); win.hide(); } });
+}
+// Ventana aparte para disenar: necesita espacio para la lista y la vista
+// previa lado a lado, y la principal es angosta a proposito.
+function abrirDiseno() {
+  if (ventanaDiseno && !ventanaDiseno.isDestroyed()) { ventanaDiseno.show(); ventanaDiseno.focus(); return; }
+  ventanaDiseno = new BrowserWindow({
+    width: 1100, height: 780, minWidth: 900, minHeight: 600, show: false, icon: ICON_PATH,
+    title: 'Diseño de los tickets',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+  });
+  ventanaDiseno.removeMenu();
+  ventanaDiseno.loadFile(path.join(__dirname, 'ui', 'disenar.html'));
+  ventanaDiseno.once('ready-to-show', () => ventanaDiseno.show());
+  ventanaDiseno.on('closed', () => { ventanaDiseno = null; });
 }
 
 function createTray() {
@@ -119,7 +178,8 @@ function createTray() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Abrir', click: () => win.show() },
     { label: 'Imprimir ticket de prueba', click: () => imprimirPrueba().catch((e) => console.error(e.message)) },
-    { label: 'Buscar actualizaciones', click: () => buscarActualizaciones() },
+    { label: 'Diseñar comanda y cuenta', click: () => abrirDiseno() },
+    { label: 'Buscar actualizaciones', click: () => buscarActualizaciones(true) },
     { type: 'separator' },
     { label: 'Salir', click: () => { app.isQuitting = true; app.quit(); } },
   ]));
@@ -133,20 +193,16 @@ async function loginGoogle() {
     options: { redirectTo: REDIRECT_URL, skipBrowserRedirect: true, queryParams: { access_type: 'offline', prompt: 'consent' } },
   });
   if (error) throw error;
-
   await new Promise((resolve, reject) => {
     const server = http.createServer(async (req, res) => {
       if (!req.url.startsWith('/callback')) { res.writeHead(404); res.end(); return; }
       const code = new URL(req.url, REDIRECT_URL).searchParams.get('code');
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end('<html><body style="font-family:sans-serif;text-align:center;padding-top:60px">'
-        + '<h2>Listo</h2><p>Ya puedes cerrar esta pestana y volver a la app.</p></body></html>');
+      res.end('<html><body style="font-family:sans-serif;text-align:center;padding-top:60px"><h2>Listo</h2><p>Ya puedes cerrar esta pestana y volver a la app.</p></body></html>');
       server.close();
-      try {
-        if (!code) throw new Error('No llego el codigo de Google');
+      try { if (!code) throw new Error('No llego el codigo de Google');
         const { error: exErr } = await supabase.auth.exchangeCodeForSession(code);
-        if (exErr) throw exErr;
-        resolve();
+        if (exErr) throw exErr; resolve();
       } catch (e) { reject(e); }
     });
     server.on('error', reject);
@@ -165,6 +221,89 @@ async function getRestaurantes() {
   if (e2) throw e2;
   return rests || [];
 }
+// ============ LOGO ============
+// Se descarga y se convierte a bytes ESC/POS UNA sola vez (al arrancar y cuando
+// cambia la URL). Al imprimir solo se pegan esos bytes: coste cero en el ticket.
+const LOGO_CACHE = path.join(userData, 'logo.escpos');
+const LOGO_META = path.join(userData, 'logo.json');
+
+// Convierte pixeles BGRA a raster ESC/POS (GS v 0), en bandas para no
+// ahogar el buffer de impresoras baratas.
+function bitmapAEscPos(bgra, w, h) {
+  const wb = Math.ceil(w / 8);
+  const bandas = [];
+  const ALTO_BANDA = 128;
+  for (let y0 = 0; y0 < h; y0 += ALTO_BANDA) {
+    const alto = Math.min(ALTO_BANDA, h - y0);
+    const data = Buffer.alloc(wb * alto, 0);
+    for (let y = 0; y < alto; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = ((y0 + y) * w + x) * 4;
+        const b = bgra[i], g = bgra[i + 1], r = bgra[i + 2], a = bgra[i + 3];
+        const lum = a < 128 ? 255 : (0.299 * r + 0.587 * g + 0.114 * b);
+        if (lum < 160) data[y * wb + (x >> 3)] |= (0x80 >> (x & 7));
+      }
+    }
+    bandas.push(Buffer.from([0x1D, 0x76, 0x30, 0x00, wb & 0xFF, (wb >> 8) & 0xFF, alto & 0xFF, (alto >> 8) & 0xFF]));
+    bandas.push(data);
+  }
+  return Buffer.concat(bandas);
+}
+
+async function prepararLogo(url) {
+  if (!url || !logoNecesario()) { logoBuf = null; logoClave = null; return; }
+  const clave = `${url}|${anchoMM}|${logoEscala}`;
+  if (logoClave === clave && logoBuf) return;                 // ya esta listo
+
+  try {                                                       // cache en disco
+    const meta = JSON.parse(fs.readFileSync(LOGO_META, 'utf8'));
+    if (meta.clave === clave && fs.existsSync(LOGO_CACHE)) {
+      logoBuf = fs.readFileSync(LOGO_CACHE); logoClave = clave;
+      console.log('Logo cargado del cache'); return;
+    }
+  } catch {}
+
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const img = nativeImage.createFromBuffer(Buffer.from(await res.arrayBuffer()));
+    if (img.isEmpty()) throw new Error('formato de imagen no soportado');
+
+    const puntos = anchoMM === 58 ? 384 : 576;                // dots del cabezal
+    let ancho = Math.floor((puntos * logoEscala) / 8) * 8;    // multiplo de 8
+    ancho = Math.max(64, Math.min(ancho, puntos));
+    const chico = img.resize({ width: ancho, quality: 'good' });
+    const { width, height } = chico.getSize();
+
+    logoBuf = bitmapAEscPos(chico.toBitmap(), width, height);
+    logoClave = clave;
+    fs.writeFileSync(LOGO_CACHE, logoBuf);
+    fs.writeFileSync(LOGO_META, JSON.stringify({ clave }));
+    console.log(`Logo listo (${width}x${height}, ${logoBuf.length} bytes)`);
+  } catch (e) {
+    console.error('[logo]', e.message);
+    logoBuf = null; logoClave = null;                          // se imprime sin logo
+  }
+}
+
+// El nombre vive en config.json (que sobrevive a las reinstalaciones), asi que
+// hay que releerlo de la BD o se queda pegado el viejo para siempre.
+async function refrescarNombre() {
+  if (!restauranteId) return;
+  try {
+    const { data, error } = await supabase.from('Restaurantes')
+      .select('nombre, logo_url').eq('id', restauranteId).single();
+    if (error || !data) return;
+    if (data.nombre && data.nombre !== restauranteNombre) {
+      restauranteNombre = data.nombre;
+      saveConfig();
+      console.log('Nombre del restaurante actualizado:', restauranteNombre);
+      sendStatus();
+    }
+    logoUrl = data.logo_url || null;
+    await prepararLogo(logoUrl);          // solo descarga/convierte si cambio
+  } catch (e) { console.error('[restaurante]', e.message); }
+}
 
 async function getPrinters() {
   if (!win) return [];
@@ -176,7 +315,6 @@ async function activarImpresion() {
   if (!restauranteId) throw new Error('Primero elige un restaurante');
   if (!printerName) throw new Error('Primero elige una impresora');
   const deviceId = getDeviceId();
-
   await supabase.from('Dispositivos').upsert(
     { device_id: deviceId, restaurante_id: restauranteId, nombre: 'PC Windows - ' + os.hostname(), imprime: false, fcm_token: null },
     { onConflict: 'device_id,restaurante_id' });
@@ -184,204 +322,332 @@ async function activarImpresion() {
   await supabase.from('Dispositivos').update({ imprime: true }).eq('restaurante_id', restauranteId).eq('device_id', deviceId);
   await supabase.from('Restaurantes').update({ fcm_token: null }).eq('id', restauranteId);
   await supabase.from('Pedidos_dia').update({ impreso: true }).eq('restaurante_id', restauranteId).eq('impreso', false);
-
-  imprimirAqui = true;
-  saveConfig();
-  iniciarAgente();
+  // Sin esto, al activar esta impresora saldria de golpe todo lo atrasado.
+  await supabase.from('Impresiones').update({ estado: 'impreso' })
+    .eq('restaurante_id', restauranteId).eq('estado', 'pendiente');
+  imprimirAqui = true; saveConfig(); iniciarAgente();
 }
-
 async function desactivarImpresion() {
   const deviceId = getDeviceId();
-  if (restauranteId) {
-    try { await supabase.from('Dispositivos').update({ imprime: false }).eq('restaurante_id', restauranteId).eq('device_id', deviceId); } catch {}
-  }
-  imprimirAqui = false;
-  saveConfig();
-  detenerAgente();
+  if (restauranteId) { try { await supabase.from('Dispositivos').update({ imprime: false }).eq('restaurante_id', restauranteId).eq('device_id', deviceId); } catch {} }
+  imprimirAqui = false; saveConfig(); detenerAgente();
 }
 
-// ---------- agente: realtime + barrido ----------
+// ---------- agente ----------
 function iniciarAgente() {
   detenerAgente();
   if (!(imprimirAqui && restauranteId && printerName)) return;
-
-  realtimeChannel = supabase
-    .channel('impresion-' + restauranteId)
-    .on('postgres_changes',
-      { event: '*', schema: 'public', table: 'Pedidos_dia', filter: `restaurante_id=eq.${restauranteId}` },
-      () => procesarPendientes('realtime'))
-    .subscribe((status) => { if (status === 'SUBSCRIBED') procesarPendientes('rt-reconnect'); });
-
-  pollTimer = setInterval(() => procesarPendientes('barrido').catch(() => {}), 10000);
+  realtimeChannel = supabase.channel('impresion-' + restauranteId)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'Pedidos_dia', filter: `restaurante_id=eq.${restauranteId}` }, () => procesarPendientes('realtime'))
+    // Documentos que no son un pedido nuevo: adiciones y avisos. Antes no
+    // habia donde ponerlos porque solo se podia imprimir algo que fuera un
+    // pedido entero.
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'Impresiones', filter: `restaurante_id=eq.${restauranteId}` }, () => procesarImpresiones('realtime'))
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') { procesarPendientes('rt-reconnect'); procesarImpresiones('rt-reconnect'); }
+    });
+  pollTimer = setInterval(() => {
+    procesarPendientes('barrido').catch(() => {});
+    procesarImpresiones('barrido').catch(() => {});
+  }, 10000);
+  nombreTimer = setInterval(() => refrescarNombre(), 15 * 60 * 1000);
+  refrescarNombre();
   procesarPendientes('arranque');
+  procesarImpresiones('arranque');
   sendStatus();
 }
-
 function detenerAgente() {
   if (realtimeChannel) { supabase.removeChannel(realtimeChannel); realtimeChannel = null; }
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  if (nombreTimer) { clearInterval(nombreTimer); nombreTimer = null; }
   sendStatus();
 }
-
 async function procesarPendientes(origen) {
   if (corriendo || !imprimirAqui || !restauranteId || !printerName) return;
   corriendo = true;
   try {
-    const { data, error } = await supabase
-      .from('Pedidos_dia').select('*')
+    const { data, error } = await supabase.from('Pedidos_dia').select('*')
       .eq('restaurante_id', restauranteId).eq('impreso', false)
       .order('created_at', { ascending: true }).limit(50);
     if (error) { console.error('[consulta]', error.message); return; }
     if (!data || !data.length) return;
     console.log(`(${origen}) ${data.length} por imprimir`);
-
     for (const pedido of data) {
       try {
-        await enviarAImpresora(construirTicket(pedido));
+        await imprimirPedido(pedido);
         const { error: upErr } = await supabase.from('Pedidos_dia').update({ impreso: true }).eq('id', pedido.id);
         if (upErr) console.error('[marcar]', pedido.id, upErr.message);
         else { console.log('Impreso', pedido.id); fallosNotificados.delete(pedido.id); }
       } catch (e) {
-        // no se marca impreso -> se reintenta. Contamos el intento y avisamos si insiste.
         const intentos = (pedido.intentos || 0) + 1;
         try { await supabase.from('Pedidos_dia').update({ intentos }).eq('id', pedido.id); } catch {}
         console.error('[imprimir]', pedido.id, 'intento', intentos, '-', e.message);
         if (intentos >= UMBRAL_ALERTA) notificarProblema(pedido);
       }
     }
-  } finally {
-    corriendo = false;
-    pushRecientes();
-  }
+  } finally { corriendo = false; pushRecientes(); }
 }
 
-// Avisa (una vez por pedido) con notificacion de Windows cuando un ticket insiste en fallar
+// ---------- cola de documentos (adiciones y avisos) ----------
+// Mismo patron que procesarPendientes: bandera para no solaparse, acuse a
+// la base y aviso al usuario si insiste en fallar. La diferencia es que
+// aqui el estado lo confirma la impresora, no quien envio.
+let corriendoDocs = false;
+
+async function procesarImpresiones(origen) {
+  if (corriendoDocs || !imprimirAqui || !restauranteId || !printerName) return;
+  corriendoDocs = true;
+  try {
+    const desde = new Date(Date.now() - 12 * 3600 * 1000).toISOString();
+    const { data, error } = await supabase.from('Impresiones').select('*')
+      .eq('restaurante_id', restauranteId).eq('estado', 'pendiente')
+      .gte('created_at', desde)        // nada de ayer: ya no le sirve a nadie
+      .order('created_at', { ascending: true }).limit(20);
+    if (error) { console.error('[docs]', error.message); return; }
+    if (!data || !data.length) return;
+    console.log(`(${origen}) ${data.length} documento(s) por imprimir`);
+
+    for (const doc of data) {
+      try {
+        await imprimirDocumentoCola(doc);
+        await supabase.rpc('marcar_impresion', { p_id: doc.id, p_ok: true });
+        console.log('Impreso doc', doc.id, doc.tipo);
+        fallosNotificados.delete('doc-' + doc.id);
+      } catch (e) {
+        const intentos = (doc.intentos || 0) + 1;
+        try {
+          await supabase.rpc('marcar_impresion', {
+            p_id: doc.id, p_ok: false, p_error: String(e.message || e) });
+        } catch {}
+        console.error('[doc]', doc.id, 'intento', intentos, '-', e.message);
+        if (intentos >= UMBRAL_ALERTA) {
+          notificarProblema({ id: 'doc-' + doc.id, numero: doc.tipo });
+        }
+      }
+    }
+  } finally { corriendoDocs = false; }
+}
+
+// La cola trae el CUERPO del documento, no el ticket armado: la cabecera,
+// los estilos, el ancho del rollo y el corte por estacion los sigue
+// poniendo esta app, que es la que sabe como se ve el papel aqui.
+async function imprimirDocumentoCola(doc) {
+  if (doc.tipo === 'aviso') {
+    return imprimirPedido({
+      id: 'aviso', created_at: doc.created_at, numero: '',
+      pedido: doc.contenido, valor: 0, Barrio: '', Direccion: '', nota: '',
+      _aviso: true,
+    });
+  }
+  // Una reserva no pertenece a ningun pedido y no lleva precios: se
+  // imprime sola, para pegarla donde se arma el salon.
+  if (doc.tipo === 'reserva') {
+    return imprimirPedido({
+      id: 'reserva', created_at: doc.created_at, numero: '',
+      pedido: doc.contenido, valor: 0, Barrio: '', Direccion: '', nota: '',
+      _aviso: true, _reserva: true,
+    });
+  }
+
+  // Adicion: se trae el pedido para conservar mesa, ubicacion y codigo, y
+  // se cambia el cuerpo por lo agregado. La cocina ya tiene la comanda
+  // original; darle el pedido entero la obliga a comparar dos papeles y,
+  // peor, invita a prepararlo dos veces.
+  const { data: pedido, error } = await supabase.from('Pedidos_dia')
+    .select('*').eq('id', doc.pedido_id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!pedido) throw new Error('El pedido de esa adicion ya no existe');
+
+  return imprimirPedido({ ...pedido, pedido: doc.contenido, nota: '', _adicion: true });
+}
+
 function notificarProblema(pedido) {
   if (fallosNotificados.has(pedido.id)) return;
   fallosNotificados.add(pedido.id);
   try {
-    if (Notification.isSupported()) {
-      new Notification({
-        title: 'No se pudo imprimir un pedido',
-        body: `Pedido de ${pedido.numero || 's/n'}. Revisa la impresora: encendida, con papel y bien conectada.`,
-      }).show();
-    }
+    if (Notification.isSupported()) new Notification({
+      title: 'No se pudo imprimir un pedido',
+      body: `Pedido de ${pedido.numero || 's/n'}. Revisa la impresora: encendida, con papel y bien conectada.`,
+    }).show();
   } catch {}
 }
-
-// Empuja los ultimos pedidos a la UI (para el panel de "Ultimos pedidos")
-function pushRecientes() {
-  getRecientes().then((r) => { if (win) win.webContents.send('recientes', r); }).catch(() => {});
-}
-
+function pushRecientes() { getRecientes().then((r) => { if (win) win.webContents.send('recientes', r); }).catch(() => {}); }
 async function getRecientes() {
   if (!restauranteId) return [];
-  const { data, error } = await supabase
-    .from('Pedidos_dia')
+  const { data, error } = await supabase.from('Pedidos_dia')
     .select('id, numero, created_at, valor, impreso, intentos')
-    .eq('restaurante_id', restauranteId)
-    .order('created_at', { ascending: false })
-    .limit(12);
+    .eq('restaurante_id', restauranteId).order('created_at', { ascending: false }).limit(12);
   if (error) { console.error('[recientes]', error.message); return []; }
   return data || [];
 }
 
-// ---------- impresion (nativa) ----------
-async function enviarAImpresora(bytes) {
-  printRaw(printerName, bytes); // sincrono y rapido; lanza Error si falla
-}
-
-async function imprimirPrueba() {
-  if (!printerName) throw new Error('Elige una impresora primero');
-  await enviarAImpresora(construirTicket({
-    created_at: new Date().toISOString(), numero: '—',
-    pedido: 'TICKET DE PRUEBA\nSi ves esto, la impresora funciona.',
-    valor: '0', Barrio: 'Sin registro', Direccion: 'Sin registro', nota: '',
-  }));
-}
-
-// ---------- ticket ESC/POS ----------
-const ESC = 0x1B, GS = 0x1D;
-function construirTicket(p) {
-  const partes = [];
-  const raw = (a) => partes.push(Buffer.from(a));
-  const txt = (s) => partes.push(Buffer.from(limpia(s), 'ascii'));
-  const nl = (n = 1) => partes.push(Buffer.from('\n'.repeat(n)));
-  const linea = () => '-'.repeat(ANCHO);
-
-  raw([ESC, 0x40]);
-  raw([ESC, 0x61, 0x01]); raw([ESC, 0x21, 0x30]);
-  txt(restauranteNombre || 'PEDIDO'); nl();
-  raw([ESC, 0x21, 0x00]); txt('* PEDIDO *'); nl();
-  raw([ESC, 0x61, 0x00]);
-  txt(linea()); nl();
-  txt('Fecha: ' + fmtFecha(p.created_at)); nl();
-  if (p.numero) { txt('Tel:   ' + p.numero); nl(); }
-  txt(linea()); nl();
-  for (const l of wrap(p.pedido || '', ANCHO)) { txt(l); nl(); }
-  txt(linea()); nl();
-  if (p.Barrio && p.Barrio !== 'Sin registro') { txt('Barrio: ' + p.Barrio); nl(); }
-  if (p.Direccion && p.Direccion !== 'Sin registro') { for (const l of wrap('Direccion: ' + p.Direccion, ANCHO)) { txt(l); nl(); } }
-
-  if (esNotaUtil(p.nota)) {
-    raw([ESC, 0x21, 0x08]);
-    for (const l of wrap('NOTA: ' + p.nota, ANCHO)) { txt(l); nl(); }
-    raw([ESC, 0x21, 0x00]);
-    txt(linea()); nl();
+// ---------- IMPRESION: dispatch segun modo ----------
+// El resumen de la BD separa las estaciones con una linea de tijera. Como la
+// impresora corta al final de CADA trabajo, mandamos un trabajo por estacion:
+// asi el corte cae solo donde debe y la cocina recibe su parte ya separada.
+function partirPorEstacion(texto) {
+  const lineas = String(texto || '').replace(/\r/g, '').split('\n');
+  const bloques = [];
+  let actual = [];
+  for (const l of lineas) {
+    if (/\u2702/.test(l)) { bloques.push(actual.join('\n')); actual = []; }
+    else actual.push(l);
   }
+  bloques.push(actual.join('\n'));
+  return bloques.map((b) => b.trim()).filter(Boolean);
+}
 
-  raw([ESC, 0x21, 0x08]); txt('TOTAL: $' + (p.valor || '')); nl(); raw([ESC, 0x21, 0x00]);
-  nl(4); raw([GS, 0x56, 0x01]);
+const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function imprimirPedido(pedido) {
+  const nd = pedido._numeroDia != null ? pedido._numeroDia : await numeroDelDia(pedido);
+  // Que papel es (comanda o cuenta) lo dice el propio texto; la plantilla
+  // de ese papel decide que sale y en que orden.
+  const tipo = Plantilla.tipoDe(pedido);
+  const pl = plantillaDe(tipo);
+  const ctx = (extra) => ({ tipo, restauranteNombre, numeroDia: nd, extra });
+
+  const bloques = fraccionar ? partirPorEstacion(pedido.pedido) : [];
+  const varias = bloques.length > 1;
+  const partes = varias ? bloques : [pedido.pedido];
+  const esPDF = /pdf/i.test(printerName || '');
+
+  for (let i = 0; i < partes.length; i++) {
+    const extra = varias ? { parte: i + 1, total: partes.length } : null;
+    const renglones = Plantilla.armar({ ...pedido, pedido: partes[i] }, pl, ctx(extra));
+    if (modo === 'documento') {
+      await renderYSalida(documentoHTML(renglones), esPDF, pedido, varias ? i + 1 : null);
+    } else {
+      printRaw(printerName, ticketRaw(renglones));
+    }
+    if (i < partes.length - 1) await pausa(400); // aire entre cortes
+  }
+}
+
+async function imprimirPrueba(tipo = 'comanda', entrega = 'mesa') {
+  if (!printerName) throw new Error('Elige una impresora primero');
+  await imprimirPedido(Plantilla.muestra(tipo === 'cuenta' ? 'cuenta' : 'comanda', entrega));
+}
+
+// ---------- numero del dia ----------
+
+// Numero consecutivo del pedido dentro del dia (como en Android: "Pedido #12")
+function inicioDiaBogota(ts) {
+  const d = new Date(ts || Date.now());
+  const f = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  return `${f}T05:00:00.000Z`;   // Bogota = UTC-5 fijo
+}
+async function numeroDelDia(p) {
+  if (!restauranteId || !p || !p.created_at || p._aviso) return null;
+  try {
+    const { count } = await supabase.from('Pedidos_dia')
+      .select('id', { count: 'exact', head: true })
+      .eq('restaurante_id', restauranteId)
+      .gte('created_at', inicioDiaBogota(p.created_at))
+      .lte('created_at', p.created_at);
+    return count || null;
+  } catch { return null; }
+}
+
+// ---------- pintor ESC/POS ----------
+// Los renglones ya vienen cortados y alineados por Plantilla.lineasDe: aqui
+// solo se traducen a comandos de la impresora. Nada de decidir formato.
+const ESC = 0x1B, GS = 0x1D;
+
+function ticketRaw(renglones) {
+  const cols = colsPorAncho();
+  const partes = [];
+  const cmd = (a) => partes.push(Buffer.from(a));
+  const crudo = (s) => partes.push(Buffer.from(Plantilla.limpia(s), 'ascii'));
+  const nl = (n = 1) => partes.push(Buffer.from('\n'.repeat(n)));
+  const aplicar = (s) => {
+    cmd([GS, 0x21, s.size >= 2 ? 0x11 : s.size === 1 ? 0x01 : 0x00]); // tamano
+    cmd([ESC, 0x45, s.bold ? 1 : 0]);                                  // negrita
+    cmd([ESC, 0x2D, s.underline ? 1 : 0]);                             // subrayado
+  };
+  const reset = () => { cmd([GS, 0x21, 0x00]); cmd([ESC, 0x45, 0]); cmd([ESC, 0x2D, 0]); cmd([ESC, 0x61, 0]); };
+
+  cmd([ESC, 0x40]); // init
+  for (const r of renglones) {
+    if (r.k === 'logo') {
+      if (!logoBuf) continue;          // sin logo descargado, no deja hueco
+      cmd([ESC, 0x61, 0x01]);
+      partes.push(logoBuf);
+      cmd([ESC, 0x61, 0x00]);
+      nl();
+      continue;
+    }
+    if (r.k === 'blanco') { nl(); continue; }
+    aplicar(r);
+    for (const l of Plantilla.lineasDe(r, cols)) { crudo(l); nl(); }
+    reset();
+  }
+  nl(4);
+  cmd([GS, 0x56, 0x01]); // corte
   return Buffer.concat(partes);
 }
-function esNotaUtil(nota) {
-  if (!nota) return false;
-  const n = String(nota).trim().toLowerCase();
-  return n !== '' && n !== 'ninguna' && n !== 'sin nota' && n !== 'n/a';
+
+// ---------- modo DOCUMENTO (driver de Windows / PDF) ----------
+// El mismo HTML de la vista previa. El tamano de letra se calcula para que
+// las columnas del papel quepan en el area imprimible (72 mm en 80, 48 en 58).
+function documentoHTML(renglones) {
+  const w = anchoMM === 58 ? '58mm' : '80mm';
+  const imprimibleMM = anchoMM === 58 ? 48 : 72;
+  const fontPx = (imprimibleMM * 96 / 25.4) / colsPorAncho() / 0.6;
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+    @page { margin:0; }
+    html,body { margin:0; padding:0; }
+    body { width:${w}; display:flex; justify-content:center; padding-top:4px; }
+    ${Plantilla.estilosPapel(anchoMM, fontPx)}
+  </style></head><body>${Plantilla.paginaHTML(renglones, { anchoMM, logoUrl, logoEscala })}</body></html>`;
 }
-function limpia(s) { return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x00-\x7F]/g, ''); }
-function wrap(s, w) {
-  const ps = String(s).replace(/\r/g, '').split('\n');
-  const out = [];
-  for (const para of ps) {
-    const palabras = para.split(/\s+/);
-    let cur = '';
-    for (const word of palabras) {
-      if ((cur + ' ' + word).trim().length > w) { if (cur) out.push(cur); cur = word; }
-      else cur = cur ? cur + ' ' + word : word;
+async function renderYSalida(html, esPDF, pedido, parte) {
+  const w = new BrowserWindow({ show: false, webPreferences: { offscreen: false } });
+  try {
+    await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    const widthMicro = (anchoMM === 58 ? 58 : 80) * 1000;
+    let hPx = 400;
+    try { hPx = await w.webContents.executeJavaScript('Math.ceil(document.body.scrollHeight)'); } catch {}
+    // Alto ajustado al contenido (+4mm de respiro)
+    const heightMicro = Math.max(20000, Math.round((hPx / 96) * 25400) + 4000);
+
+    if (esPDF) {
+      const pdf = await w.webContents.printToPDF({
+        printBackground: true, margins: { top: 0, bottom: 0, left: 0, right: 0 },
+        pageSize: { width: widthMicro, height: heightMicro },
+      });
+      const sufijo = parte ? `_parte${parte}` : '';
+      const out = path.join(app.getPath('documents'), `ticket_${pedido.id || Date.now()}${sufijo}.pdf`);
+      fs.writeFileSync(out, pdf);
+      await shell.openPath(out);
+    } else {
+      await new Promise((resolve, reject) => {
+        w.webContents.print(
+          { silent: true, printBackground: true, deviceName: printerName, margins: { marginType: 'none' }, pageSize: { width: widthMicro, height: heightMicro } },
+          (ok, reason) => (ok ? resolve() : reject(new Error(reason || 'La impresora rechazo el trabajo')))
+        );
+      });
     }
-    out.push(cur);
-  }
-  return out.length ? out : [''];
-}
-function fmtFecha(ts) {
-  if (!ts) return '';
-  const d = new Date(ts);
-  if (isNaN(d)) return String(ts).slice(0, 16);
-  const partes = new Intl.DateTimeFormat('es-CO', {
-    timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hour12: true,
-  }).formatToParts(d);
-  const g = (t) => { const x = partes.find((p) => p.type === t); return x ? x.value : ''; };
-  return `${g('day')}/${g('month')}/${g('year')} ${g('hour')}:${g('minute')} ${g('dayPeriod')}`;
+  } finally { try { w.destroy(); } catch {} }
 }
 
 // ---------- auto-actualizaciones ----------
 function sendUpdate(u) { updateState = u; if (win) win.webContents.send('update', u); }
-function buscarActualizaciones() {
-  if (!app.isPackaged) { sendUpdate({ state: 'none' }); return; }
-  autoUpdater.checkForUpdates().catch((e) => sendUpdate({ state: 'error', message: String(e && e.message || e) }));
+function buscarActualizaciones(manual = false) {
+  if (!app.isPackaged) { if (manual) sendUpdate({ state: 'none', manual: true }); return; }
+  manualCheck = manual;
+  autoUpdater.checkForUpdates().catch((e) => { sendUpdate({ state: 'error', manual, message: String(e && e.message || e) }); manualCheck = false; });
 }
 function setupUpdater() {
-  if (!app.isPackaged) return; // en desarrollo no hay updates
-  autoUpdater.on('checking-for-update', () => sendUpdate({ state: 'checking' }));
-  autoUpdater.on('update-available', (info) => sendUpdate({ state: 'available', version: info.version }));
-  autoUpdater.on('update-not-available', () => sendUpdate({ state: 'none' }));
+  if (!app.isPackaged) return;
+  autoUpdater.on('checking-for-update', () => sendUpdate({ state: 'checking', manual: manualCheck }));
+  autoUpdater.on('update-available', (info) => { sendUpdate({ state: 'available', version: info.version }); manualCheck = false; });
+  autoUpdater.on('update-not-available', () => { sendUpdate({ state: 'none', manual: manualCheck }); manualCheck = false; });
   autoUpdater.on('download-progress', (p) => sendUpdate({ state: 'downloading', percent: Math.round(p.percent) }));
   autoUpdater.on('update-downloaded', (info) => sendUpdate({ state: 'ready', version: info.version }));
-  autoUpdater.on('error', (err) => sendUpdate({ state: 'error', message: String(err && err.message || err) }));
-  buscarActualizaciones();
-  setInterval(buscarActualizaciones, 6 * 60 * 60 * 1000); // cada 6 horas
+  autoUpdater.on('error', (err) => { sendUpdate({ state: 'error', manual: manualCheck, message: String(err && err.message || err) }); manualCheck = false; });
+  buscarActualizaciones(false);
+  setInterval(() => buscarActualizaciones(false), 6 * 60 * 60 * 1000);
 }
 
 // ---------- estado hacia la UI ----------
@@ -391,8 +657,16 @@ async function sendStatus() {
   try { const { data } = await supabase.auth.getUser(); email = data && data.user ? data.user.email : null; } catch {}
   win.webContents.send('status', {
     loggedIn: !!email, email, restauranteId, restauranteNombre, printerName, imprimirAqui,
+    anchoMM, modo, fraccionar, logoEscala,
+    logoActivo: logoNecesario(), logoListo: !!logoBuf, logoUrl,
     running: !!realtimeChannel, version: app.getVersion(),
   });
+}
+
+// La ventana de diseno trabaja sobre el restaurante elegido: si cambia,
+// tiene que recargar sus dos papeles.
+function avisarDiseno() {
+  if (ventanaDiseno && !ventanaDiseno.isDestroyed()) ventanaDiseno.webContents.send('plantillas-cambio');
 }
 
 // ---------- IPC ----------
@@ -400,8 +674,59 @@ ipcMain.handle('login', async () => { await loginGoogle(); await sendStatus(); }
 ipcMain.handle('logout', async () => { detenerAgente(); imprimirAqui = false; saveConfig(); try { await supabase.auth.signOut(); } catch {} await sendStatus(); });
 ipcMain.handle('getRestaurantes', async () => getRestaurantes());
 ipcMain.handle('getPrinters', async () => getPrinters());
-ipcMain.handle('selectRestaurante', async (_e, r) => { restauranteId = r.id; restauranteNombre = r.nombre; saveConfig(); if (imprimirAqui) iniciarAgente(); await sendStatus(); });
+ipcMain.handle('selectRestaurante', async (_e, r) => {
+  restauranteId = r.id; restauranteNombre = r.nombre; saveConfig();
+  if (imprimirAqui) iniciarAgente(); else refrescarNombre();
+  avisarDiseno();
+  await sendStatus();
+});
 ipcMain.handle('selectPrinter', async (_e, name) => { printerName = name; saveConfig(); if (imprimirAqui) iniciarAgente(); await sendStatus(); });
+ipcMain.handle('selectAncho', async (_e, mm) => { anchoMM = Number(mm) === 58 ? 58 : 80; ANCHO = colsPorAncho(); saveConfig(); avisarDiseno(); await sendStatus(); });
+ipcMain.handle('selectFraccionar', async (_e, v) => { fraccionar = !!v; saveConfig(); await sendStatus(); });
+// El logo se muestra u oculta desde el diseno de cada papel; aqui solo se
+// elige el tamano.
+ipcMain.handle('setLogo', async (_e, { escala }) => {
+  if (escala !== undefined) logoEscala = Number(escala);
+  saveConfig();
+  logoClave = null;                       // fuerza re-preparar con el tamano nuevo
+  await prepararLogo(logoUrl);
+  avisarDiseno();
+  await sendStatus();
+});
+
+// ---------- diseno de la comanda y la cuenta ----------
+ipcMain.handle('abrirDiseno', async () => abrirDiseno());
+
+ipcMain.handle('getPlantillas', async () => {
+  // Sin el agente corriendo nadie ha leido el logo todavia; la vista previa
+  // lo necesita para mostrarse como va a salir.
+  if (!logoUrl && restauranteId) await refrescarNombre();
+  return {
+    comanda: plantillaDe('comanda'),
+    cuenta: plantillaDe('cuenta'),
+    contexto: { restauranteId, restauranteNombre, logoUrl, logoEscala, anchoMM, printerName, fraccionar },
+  };
+});
+
+ipcMain.handle('setPlantilla', async (_e, { tipo, plantilla }) => {
+  const usabaLogo = logoNecesario();
+  const guardada = guardarPlantilla(tipo, plantilla);
+  // Mostrar u ocultar el logo cambia si hay que descargarlo.
+  if (usabaLogo !== logoNecesario()) { logoClave = null; await prepararLogo(logoUrl); }
+  await sendStatus();
+  return guardada;
+});
+
+ipcMain.handle('restaurarPlantilla', async (_e, tipo) => {
+  // "Como venia de fabrica", no la migracion: es la salida para quien se
+  // enredo con el diseno y quiere empezar de cero.
+  const t = tipo === 'cuenta' ? 'cuenta' : 'comanda';
+  return guardarPlantilla(t, Plantilla.porDefecto(t));
+});
+
+ipcMain.handle('testPrintPlantilla', async (_e, { tipo, entrega }) => { await imprimirPrueba(tipo, entrega); });
+
+ipcMain.handle('selectModo', async (_e, m) => { modo = m === 'documento' ? 'documento' : 'raw'; saveConfig(); await sendStatus(); });
 ipcMain.handle('activar', async () => { await activarImpresion(); await sendStatus(); });
 ipcMain.handle('desactivar', async () => { await desactivarImpresion(); await sendStatus(); });
 ipcMain.handle('testPrint', async () => { await imprimirPrueba(); });
@@ -413,7 +738,7 @@ ipcMain.handle('reimprimir', async (_e, id) => {
   procesarPendientes('reimprimir');
 });
 ipcMain.handle('getStatus', async () => { await sendStatus(); if (win) win.webContents.send('update', updateState); });
-ipcMain.handle('checkUpdate', async () => buscarActualizaciones());
+ipcMain.handle('checkUpdate', async () => buscarActualizaciones(true));
 ipcMain.handle('installUpdate', async () => { app.isQuitting = true; autoUpdater.quitAndInstall(); });
 
 // ---------- arranque ----------
@@ -422,24 +747,20 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => { if (win) { win.show(); win.focus(); } });
-
   app.whenReady().then(async () => {
-    app.setAppUserModelId('cloud.ianativa.impresion'); // para notificaciones de Windows
+    app.setAppUserModelId('cloud.ianativa.impresion');
     loadConfig();
     createWindow();
     createTray();
     app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
-
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (session && session.access_token) supabase.realtime.setAuth(session.access_token);
       if (session && imprimirAqui && restauranteId && printerName) iniciarAgente();
     } catch (e) { console.error(e); }
-
     if (!process.argv.includes('--hidden')) win.show();
     sendStatus();
     setupUpdater();
   });
-
-  app.on('window-all-closed', () => { /* sigue viva en la bandeja */ });
+  app.on('window-all-closed', () => {});
 }

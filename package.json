@@ -1,6 +1,6 @@
 {
   "name": "ia-nativa-impresion",
-  "version": "1.0.11",
+  "version": "1.0.20",
   "description": "Agente de impresion de pedidos para IA Nativa (Windows)",
   "author": "IA Nativa",
   "main": "main.js",
@@ -29,13 +29,17 @@
       "preload.js",
       "printer.js",
       "config.js",
+      "plantilla.js",
       "ui/**"
     ],
     "asarUnpack": [
       "node_modules/koffi/**"
     ],
     "extraResources": [
-      { "from": "build/icon.png", "to": "icon.png" }
+      {
+        "from": "build/icon.png",
+        "to": "icon.png"
+      }
     ],
     "win": {
       "target": "nsis",
@@ -53,8 +57,7 @@
       {
         "provider": "github",
         "owner": "vangoghdata",
-        "repo": "ia-nativa-impresion",
-        "releaseType": "release"
+        "repo": "ia-nativa-impresion"
       }
     ]
   }

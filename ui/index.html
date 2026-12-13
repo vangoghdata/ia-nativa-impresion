@@ -28,7 +28,7 @@
   .email { font-size:13px; color:var(--mut); }
   .msg { font-size:12px; margin-top:8px; min-height:16px; }
   .msg.err { color:#fca5a5; } .msg.ok { color:#86efac; }
-  .hide { display:none; }
+  .hide { display:none !important; }   /* gana tambien a #updateBar y #alertBar */
   .foot { display:flex; justify-content:space-between; align-items:center; margin-top:6px; }
   .foot button { width:auto; padding:6px 10px; font-size:12px; }
   .ver { font-size:11px; color:var(--mut); }
@@ -46,6 +46,12 @@
   .rec .rep { width:auto; padding:6px 10px; font-size:12px; background:transparent; color:var(--indigo2); border:1px solid var(--line); }
   .rec .rep:hover { border-color:var(--indigo); }
   .cardhead { font-size:13px; color:var(--mut); margin-bottom:4px; }
+  .est { display:flex; align-items:center; gap:8px; padding:7px 0; border-top:1px solid var(--line); }
+  .est:first-child { border-top:none; }
+  .est .nom { flex:1; font-size:13px; color:var(--txt); }
+  .est select { width:auto; margin:0; padding:6px 8px; font-size:12px; }
+  .est .tg { font-size:11px; color:var(--mut); display:flex; align-items:center; gap:4px; cursor:pointer; }
+  .est input[type=checkbox] { accent-color:var(--indigo); }
 </style>
 </head>
 <body>
@@ -80,9 +86,23 @@
     <div class="card">
       <label>Restaurante que imprime esta PC</label>
       <select id="selRest"><option>Cargando...</option></select>
-      <label>Impresora (USB instalada en Windows)</label>
+      <label>Impresora (instalada en Windows)</label>
       <select id="selPrinter"><option>Cargando...</option></select>
       <button id="btnRefreshPrinters" class="btn-ghost">Actualizar lista de impresoras</button>
+      <label style="margin-top:12px">Tamano de papel</label>
+      <select id="selAncho">
+        <option value="80">80 mm</option>
+        <option value="58">58 mm</option>
+      </select>
+      <label style="display:flex;align-items:center;gap:8px;color:var(--txt);font-size:13px;margin:10px 0">
+        <input type="checkbox" id="chkFraccionar" style="accent-color:var(--indigo)">
+        Un ticket (y un corte) por estacion
+      </label>
+      <label>Modo de impresion</label>
+      <select id="selModo">
+        <option value="raw">Termica ESC/POS (recomendado)</option>
+        <option value="documento">Documento / compatible (PDF, otras impresoras)</option>
+      </select>
     </div>
 
     <div class="card">
@@ -90,6 +110,12 @@
       <button id="btnDesactivar" class="btn-ghost hide">Desactivar impresion en esta PC</button>
       <button id="btnTest" class="btn-ghost" style="margin-top:10px">Imprimir ticket de prueba</button>
       <div id="appMsg" class="msg"></div>
+    </div>
+
+    <div class="card">
+      <div class="cardhead">Diseño de los tickets</div>
+      <div class="email" style="margin-bottom:12px;line-height:1.45">Elige qué sale en la comanda de cocina y en la cuenta del cliente, en qué orden y de qué tamaño. <span id="logoEstado"></span></div>
+      <button id="btnDisenar" class="btn-primary">Diseñar comanda y cuenta</button>
     </div>
 
     <div class="card" id="recientesCard">
