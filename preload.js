@@ -29,4 +29,15 @@ contextBridge.exposeInMainWorld('api', {
   onStatus: (cb) => ipcRenderer.on('status', (_e, s) => cb(s)),
   onUpdate: (cb) => ipcRenderer.on('update', (_e, u) => cb(u)),
   onRecientes: (cb) => ipcRenderer.on('recientes', (_e, r) => cb(r)),
+  abrirPanel: () => ipcRenderer.invoke('abrirPanel'),
+  // Sin internet: la copia del menu, la cola de pedidos y su envio al panel.
+  sinInternet: () => ipcRenderer.invoke('sinInternet'),
+  copiaSinInternet: () => ipcRenderer.invoke('copiaSinInternet'),
+  crearSinInternet: (d) => ipcRenderer.invoke('crearSinInternet', d),
+  reimprimirSinInternet: (id) => ipcRenderer.invoke('reimprimirSinInternet', id),
+  reintentarSinInternet: (id) => ipcRenderer.invoke('reintentarSinInternet', id),
+  quitarSinInternet: (id) => ipcRenderer.invoke('quitarSinInternet', id),
+  bajarCopia: () => ipcRenderer.invoke('bajarCopia'),
+  onSinInternet: (cb) => ipcRenderer.on('sin-internet', (_e, s) => cb(s)),
+  onAviso: (cb) => ipcRenderer.on('aviso', (_e, m) => cb(m)),
 });

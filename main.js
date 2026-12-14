@@ -17,7 +17,9 @@ const log = require('electron-log');
 const { autoUpdater } = require('electron-updater');
 const { createClient } = require('@supabase/supabase-js');
 const { printRaw } = require('./printer');
-const { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, REDIRECT_PORT } = require('./config');
+const { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, REDIRECT_PORT, PANEL_URL } = require('./config');
+const guardadoSinInternet = require('./sin-internet/guardado');
+const { crearControl } = require('./sin-internet/control');
 // Que sale en la comanda y en la cuenta, en que orden y con que estilo. Es
 // el mismo modulo que usa la ventana de diseno para la vista previa.
 const Plantilla = require('./plantilla');
@@ -61,10 +63,14 @@ let corriendo = false, pollTimer = null, realtimeChannel = null, nombreTimer = n
 let updateState = { state: 'idle' };
 let manualCheck = false;
 
+// Para ver la app sin tocar los datos del PC (pruebas): otra carpeta. Solo fuera del instalador.
+if (!app.isPackaged && process.env.IAN_CARPETA_DATOS) app.setPath('userData', process.env.IAN_CARPETA_DATOS);
 const userData = app.getPath('userData');
 const SESSION_FILE = path.join(userData, 'session.json');
 const CONFIG_FILE = path.join(userData, 'config.json');
 const ICON_PATH = app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, 'build', 'icon.png');
+// Para probar el modo sin internet sin desconectar el PC: --simular-sin-internet (solo fuera del instalador).
+const SIMULAR_SIN_INTERNET = !app.isPackaged && process.argv.includes('--simular-sin-internet');
 
 function colsPorAncho() { return anchoMM === 58 ? 32 : 48; }
 
@@ -148,7 +154,8 @@ function getDeviceId() {
 // ---------- ventana + bandeja ----------
 function createWindow() {
   win = new BrowserWindow({
-    width: 470, height: 760, resizable: false, show: false, icon: ICON_PATH,
+    width: 1180, height: 800, minWidth: 960, minHeight: 640, show: false, icon: ICON_PATH,
+    title: 'IA Nativa Impresión', backgroundColor: '#ffffff',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   win.removeMenu();
@@ -653,8 +660,9 @@ function setupUpdater() {
 // ---------- estado hacia la UI ----------
 async function sendStatus() {
   if (!win) return;
+  // La sesion se lee del disco (getSession): sin internet tambien se sabe quien esta conectado.
   let email = null;
-  try { const { data } = await supabase.auth.getUser(); email = data && data.user ? data.user.email : null; } catch {}
+  try { const { data } = await supabase.auth.getSession(); email = data && data.session && data.session.user ? data.session.user.email : null; } catch {}
   win.webContents.send('status', {
     loggedIn: !!email, email, restauranteId, restauranteNombre, printerName, imprimirAqui,
     anchoMM, modo, fraccionar, logoEscala,
@@ -678,6 +686,7 @@ ipcMain.handle('selectRestaurante', async (_e, r) => {
   restauranteId = r.id; restauranteNombre = r.nombre; saveConfig();
   if (imprimirAqui) iniciarAgente(); else refrescarNombre();
   avisarDiseno();
+  if (sinInternet) sinInternet.cambioNegocio();
   await sendStatus();
 });
 ipcMain.handle('selectPrinter', async (_e, name) => { printerName = name; saveConfig(); if (imprimirAqui) iniciarAgente(); await sendStatus(); });
@@ -739,6 +748,36 @@ ipcMain.handle('reimprimir', async (_e, id) => {
 });
 ipcMain.handle('getStatus', async () => { await sendStatus(); if (win) win.webContents.send('update', updateState); });
 ipcMain.handle('checkUpdate', async () => buscarActualizaciones(true));
+ipcMain.handle('abrirPanel', async () => shell.openExternal(PANEL_URL + '/panel'));
+
+// ---------- sin internet ----------
+// Un pedido tomado aqui se imprime con el mismo diseno de siempre; su numero es el de la cola ("S-3").
+let sinInternet = null;
+function iniciarSinInternet() {
+  sinInternet = crearControl({
+    guardado: guardadoSinInternet.crear(path.join(userData, 'sin-internet')),
+    panelUrl: SIMULAR_SIN_INTERNET ? 'http://127.0.0.1:9' : PANEL_URL,
+    supabaseUrl: SUPABASE_URL,
+    supabaseKey: SUPABASE_PUBLISHABLE_KEY,
+    supabase,
+    negocio: () => restauranteId,
+    imprimir: (p) => imprimirPedido(p),
+    numeroDe: async (id) => {
+      const { data } = await supabase.from('Pedidos_dia').select('id, created_at').eq('id', id).maybeSingle();
+      return data ? numeroDelDia(data) : null;
+    },
+    avisar: (tipo, datos) => { if (win && !win.isDestroyed()) win.webContents.send(tipo, datos); },
+    log: { info: log.info, warn: log.warn },
+  });
+  sinInternet.iniciar();
+}
+ipcMain.handle('sinInternet', async () => (sinInternet ? sinInternet.estado() : null));
+ipcMain.handle('copiaSinInternet', async () => (sinInternet ? sinInternet.copia() : null));
+ipcMain.handle('crearSinInternet', async (_e, d) => sinInternet.crearPedido(d));
+ipcMain.handle('reimprimirSinInternet', async (_e, id) => sinInternet.reimprimir(id));
+ipcMain.handle('reintentarSinInternet', async (_e, id) => sinInternet.reintentar(id));
+ipcMain.handle('quitarSinInternet', async (_e, id) => sinInternet.quitar(id));
+ipcMain.handle('bajarCopia', async () => sinInternet.bajarCopia());
 ipcMain.handle('installUpdate', async () => { app.isQuitting = true; autoUpdater.quitAndInstall(); });
 
 // ---------- arranque ----------
@@ -761,6 +800,7 @@ if (!gotLock) {
     if (!process.argv.includes('--hidden')) win.show();
     sendStatus();
     setupUpdater();
+    iniciarSinInternet();
   });
   app.on('window-all-closed', () => {});
 }

@@ -1,13 +1,15 @@
 {
   "name": "ia-nativa-impresion",
-  "version": "1.0.20",
+  "version": "1.1.0",
   "description": "Agente de impresion de pedidos para IA Nativa (Windows)",
   "author": "IA Nativa",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win",
-    "publish": "electron-builder --win --publish always"
+    "publish": "electron-builder --win --publish always",
+    "test": "node --test \"pruebas/**/*.test.js\"",
+    "sin-internet": "electron . --simular-sin-internet"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",
@@ -30,7 +32,8 @@
       "printer.js",
       "config.js",
       "plantilla.js",
-      "ui/**"
+      "ui/**",
+      "sin-internet/**"
     ],
     "asarUnpack": [
       "node_modules/koffi/**"

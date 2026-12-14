@@ -3,135 +3,153 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>IA Nativa - Impresion</title>
-<style>
-  :root { --indigo:#4f46e5; --indigo2:#6366f1; --bg:#0b1020; --card:#111827; --line:rgba(255,255,255,.1); --txt:#e5e7eb; --mut:#9ca3af; --green:#22c55e; --red:#ef4444; --amber:#f59e0b; }
-  * { box-sizing:border-box; }
-  body { margin:0; font-family:system-ui,Segoe UI,sans-serif; background:var(--bg); color:var(--txt); padding:22px; }
-  h1 { font-size:18px; margin:0 0 2px; }
-  .sub { color:var(--mut); font-size:13px; margin-bottom:16px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; margin-bottom:14px; }
-  label { display:block; font-size:12px; color:var(--mut); margin-bottom:6px; }
-  select, button { font-size:14px; border-radius:10px; padding:11px 12px; border:1px solid var(--line); }
-  select { width:100%; background:#0e1424; color:var(--txt); margin-bottom:12px; }
-  button { width:100%; cursor:pointer; border:none; font-weight:600; }
-  .btn-google { background:#fff; color:#111; display:flex; align-items:center; justify-content:center; gap:10px; }
-  .btn-primary { background:var(--indigo); color:#fff; }
-  .btn-primary:hover { background:var(--indigo2); }
-  .btn-ghost { background:transparent; color:var(--mut); border:1px solid var(--line); }
-  .btn-danger { background:rgba(239,68,68,.12); color:#fca5a5; border:1px solid rgba(239,68,68,.3); }
-  .pill { display:inline-flex; align-items:center; gap:7px; font-size:13px; font-weight:600; padding:7px 12px; border-radius:999px; }
-  .on { background:rgba(34,197,94,.12); color:#86efac; }
-  .off { background:rgba(239,68,68,.12); color:#fca5a5; }
-  .dot { width:9px; height:9px; border-radius:50%; }
-  .dot.on { background:var(--green); } .dot.off { background:var(--red); }
-  .email { font-size:13px; color:var(--mut); }
-  .msg { font-size:12px; margin-top:8px; min-height:16px; }
-  .msg.err { color:#fca5a5; } .msg.ok { color:#86efac; }
-  .hide { display:none !important; }   /* gana tambien a #updateBar y #alertBar */
-  .foot { display:flex; justify-content:space-between; align-items:center; margin-top:6px; }
-  .foot button { width:auto; padding:6px 10px; font-size:12px; }
-  .ver { font-size:11px; color:var(--mut); }
-  #updateBar, #alertBar { border-radius:12px; padding:11px 13px; margin-bottom:14px; font-size:13px; display:flex; align-items:center; justify-content:space-between; gap:10px; }
-  #updateBar { border:1px solid rgba(245,158,11,.3); background:rgba(245,158,11,.1); color:#fcd34d; }
-  #updateBar.ready { border-color:rgba(34,197,94,.35); background:rgba(34,197,94,.1); color:#86efac; }
-  #updateBar button { width:auto; padding:7px 12px; font-size:12px; background:var(--green); color:#04210f; }
-  #alertBar { border:1px solid rgba(239,68,68,.35); background:rgba(239,68,68,.12); color:#fca5a5; }
-  .rec { display:flex; align-items:center; gap:10px; padding:9px 0; border-top:1px solid var(--line); font-size:13px; }
-  .rec:first-of-type { border-top:none; }
-  .rec .st { width:20px; text-align:center; font-size:14px; }
-  .rec .info { flex:1; min-width:0; }
-  .rec .info .l1 { color:var(--txt); }
-  .rec .info .l2 { color:var(--mut); font-size:11px; }
-  .rec .rep { width:auto; padding:6px 10px; font-size:12px; background:transparent; color:var(--indigo2); border:1px solid var(--line); }
-  .rec .rep:hover { border-color:var(--indigo); }
-  .cardhead { font-size:13px; color:var(--mut); margin-bottom:4px; }
-  .est { display:flex; align-items:center; gap:8px; padding:7px 0; border-top:1px solid var(--line); }
-  .est:first-child { border-top:none; }
-  .est .nom { flex:1; font-size:13px; color:var(--txt); }
-  .est select { width:auto; margin:0; padding:6px 8px; font-size:12px; }
-  .est .tg { font-size:11px; color:var(--mut); display:flex; align-items:center; gap:4px; cursor:pointer; }
-  .est input[type=checkbox] { accent-color:var(--indigo); }
-</style>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+<title>IA Nativa Impresión</title>
+<link rel="stylesheet" href="estilos.css" />
 </head>
 <body>
-  <h1>IA Nativa &middot; Impresion</h1>
-  <div class="sub">Impresora de pedidos para tu restaurante</div>
+  <header class="cab">
+    <div class="logo"><i></i> IA Nativa Impresión</div>
+    <div class="cab-der">
+      <span class="negocio hide" id="negocio"><b id="negocioInicial">·</b><span id="negocioNombre"></span></span>
+      <span class="estado hide" id="estado"></span>
+    </div>
+  </header>
 
-  <div id="updateBar" class="hide"><span id="updateText"></span><button id="btnInstall" class="hide">Reiniciar e instalar</button></div>
-  <div id="alertBar" class="hide"><span id="alertText"></span></div>
+  <div class="barra-update hide" id="updateBar"><span id="updateText"></span><button class="btn peq pri hide" id="btnInstall">Reiniciar e instalar</button></div>
 
-  <!-- No logueado -->
-  <div id="loginView" class="card hide">
-    <label>Conectate con la cuenta que usas en IA Nativa</label>
-    <button id="btnLogin" class="btn-google">
-      <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.4 29.3 35 24 35c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.5 5.1 29.5 3 24 3 11.8 3 2 12.8 2 25s9.8 22 22 22 22-9.8 22-22c0-1.5-.2-2.9-.4-4.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 16 19 13 24 13c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.5 5.1 29.5 3 24 3 16.3 3 9.7 7.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 47c5.2 0 10-2 13.6-5.2l-6.3-5.3C29.2 38 26.7 39 24 39c-5.3 0-9.7-2.6-11.3-7l-6.5 5C9.6 42.6 16.2 47 24 47z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4-4 5.5l6.3 5.3C41.9 36 46 31 46 25c0-1.5-.2-2.9-.4-4.5z"/></svg>
-      Iniciar sesion con Google
-    </button>
-    <div id="loginMsg" class="msg"></div>
-  </div>
+  <!-- Sin sesión -->
+  <main class="centro hide" id="vLogin">
+    <div class="card login">
+      <h1 class="titulo">Entra con tu cuenta</h1>
+      <p class="sub">La misma cuenta de Google con la que entras al panel.</p>
+      <button class="btn grande google" id="btnLogin"><span class="g">G</span> Continuar con Google</button>
+      <p class="msg" id="loginMsg"></p>
+    </div>
+  </main>
 
-  <!-- Logueado -->
-  <div id="appView" class="hide">
-    <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <div>
-          <label style="margin:0">Sesion iniciada</label>
-          <div id="email" class="email">&mdash;</div>
+  <!-- Con sesión -->
+  <main class="hide" id="vApp">
+    <div class="avisos" id="avisos"></div>
+    <nav class="tabs" id="tabs">
+      <button class="chip" data-tab="impresion">Impresión</button>
+      <button class="chip" data-tab="pos">Tomar pedido</button>
+      <button class="chip" data-tab="cola">Pedidos sin enviar <span id="nCola"></span></button>
+    </nav>
+
+    <!-- Impresión -->
+    <section id="tImpresion" class="tab">
+      <div class="grid2">
+        <div class="card">
+          <h3>Impresora</h3>
+          <label class="campo-l" for="selRest">Negocio que imprime en este PC</label>
+          <select id="selRest"></select>
+          <label class="campo-l" for="selPrinter">Impresora</label>
+          <div class="fila-campo"><select id="selPrinter"></select><button class="btn peq" id="btnRefreshPrinters" title="Volver a buscar las impresoras">Actualizar</button></div>
+          <div class="grid2 chico">
+            <div><label class="campo-l" for="selAncho">Papel</label><select id="selAncho"><option value="80">80 mm</option><option value="58">58 mm</option></select></div>
+            <div><label class="campo-l" for="selModo">Forma de imprimir</label><select id="selModo"><option value="raw">Térmica (la más rápida)</option><option value="documento">Documento o PDF</option></select></div>
+          </div>
+          <div class="fila"><div><div>Imprimir en este PC</div><div class="muted">Los pedidos del panel, del POS y del chatbot salen aquí.</div></div><button class="toggle" id="tgImprimir" role="switch" aria-label="Imprimir en este PC"></button></div>
+          <div class="fila"><div><div>Separar por estación</div><div class="muted">Cocina y bar en tickets distintos.</div></div><button class="toggle" id="tgFraccionar" role="switch" aria-label="Separar por estación"></button></div>
+          <div class="botones"><button class="btn" id="btnTest">Imprimir prueba</button><button class="btn" id="btnDisenar">Diseñar ticket</button></div>
+          <p class="msg" id="appMsg"></p>
         </div>
-        <span id="estadoPill" class="pill off"><span class="dot off"></span> Inactivo</span>
+        <div class="card">
+          <h3>Últimos pedidos impresos</h3>
+          <div id="recientes"></div>
+        </div>
       </div>
-    </div>
-
-    <div class="card">
-      <label>Restaurante que imprime esta PC</label>
-      <select id="selRest"><option>Cargando...</option></select>
-      <label>Impresora (instalada en Windows)</label>
-      <select id="selPrinter"><option>Cargando...</option></select>
-      <button id="btnRefreshPrinters" class="btn-ghost">Actualizar lista de impresoras</button>
-      <label style="margin-top:12px">Tamano de papel</label>
-      <select id="selAncho">
-        <option value="80">80 mm</option>
-        <option value="58">58 mm</option>
-      </select>
-      <label style="display:flex;align-items:center;gap:8px;color:var(--txt);font-size:13px;margin:10px 0">
-        <input type="checkbox" id="chkFraccionar" style="accent-color:var(--indigo)">
-        Un ticket (y un corte) por estacion
-      </label>
-      <label>Modo de impresion</label>
-      <select id="selModo">
-        <option value="raw">Termica ESC/POS (recomendado)</option>
-        <option value="documento">Documento / compatible (PDF, otras impresoras)</option>
-      </select>
-    </div>
-
-    <div class="card">
-      <button id="btnActivar" class="btn-primary">Activar impresion en esta PC</button>
-      <button id="btnDesactivar" class="btn-ghost hide">Desactivar impresion en esta PC</button>
-      <button id="btnTest" class="btn-ghost" style="margin-top:10px">Imprimir ticket de prueba</button>
-      <div id="appMsg" class="msg"></div>
-    </div>
-
-    <div class="card">
-      <div class="cardhead">Diseño de los tickets</div>
-      <div class="email" style="margin-bottom:12px;line-height:1.45">Elige qué sale en la comanda de cocina y en la cuenta del cliente, en qué orden y de qué tamaño. <span id="logoEstado"></span></div>
-      <button id="btnDisenar" class="btn-primary">Diseñar comanda y cuenta</button>
-    </div>
-
-    <div class="card" id="recientesCard">
-      <div class="cardhead">Ultimos pedidos</div>
-      <div id="recientes"><div class="rec"><div class="info l2">Sin pedidos todavia</div></div></div>
-    </div>
-
-    <div class="foot">
-      <span class="ver" id="ver"></span>
-      <div style="display:flex;gap:8px">
-        <button id="btnCheck" class="btn-ghost">Buscar actualizaciones</button>
-        <button id="btnLogout" class="btn-danger">Cerrar sesion</button>
+      <div class="card fila-card">
+        <div>
+          <h3 class="sin-margen">Para cuando no haya internet</h3>
+          <div class="muted" id="copiaInfo">Se guarda una copia del menú para seguir tomando pedidos.</div>
+          <div class="muted">Si se va el internet, aquí se abre un POS para seguir tomando pedidos.</div>
+        </div>
+        <div class="botones sin-margen"><button class="btn" id="btnIrPos" disabled title="Solo se usa sin internet">Tomar pedido sin internet</button><button class="btn pri" id="btnPanel">Abrir el panel</button></div>
       </div>
+      <footer class="pie">
+        <span id="email"></span> · <button class="enlace" id="btnLogout">Cerrar sesión</button> · <span id="ver"></span> · <button class="enlace" id="btnCheck">Buscar actualizaciones</button>
+      </footer>
+    </section>
+
+    <!-- Tomar pedido sin internet -->
+    <section id="tPos" class="tab hide">
+      <div class="vacio hide" id="posConInternet">
+        <h3>Con internet, los pedidos se toman en el panel</h3>
+        <p class="muted">Esta pantalla se abre sola si se va el internet.</p>
+        <button class="btn pri" id="btnPanel2">Abrir el panel</button>
+      </div>
+      <div class="vacio hide" id="posSinCopia">
+        <h3>Este PC aún no tiene la copia del menú</h3>
+        <p class="muted">Se guarda sola la próxima vez que haya internet. Mientras tanto, toma los pedidos a mano.</p>
+      </div>
+      <div class="pos hide" id="posListo">
+        <div>
+          <input class="buscar" id="buscar" placeholder="Buscar producto" autocomplete="off" aria-label="Buscar producto" />
+          <div class="chips" id="categorias"></div>
+          <div id="productos"></div>
+        </div>
+        <div class="card carrito">
+          <h3>Pedido</h3>
+          <div id="lineas"></div>
+          <div class="total-fila"><span>Total</span><b id="total">$0</b></div>
+          <div class="muted chico-txt hide" id="domicilioTxt"></div>
+          <div class="seg" id="entrega">
+            <button data-e="recoger">Recoge</button><button data-e="mesa">Mesa</button><button data-e="domicilio">Domicilio</button>
+          </div>
+          <div id="campoMesa" class="hide"><input class="input" id="mesa" list="listaMesas" placeholder="Número de mesa" autocomplete="off" aria-label="Mesa" /><datalist id="listaMesas"></datalist><div class="muted chico-txt" id="mesaInfo"></div></div>
+          <div id="campoDomicilio" class="hide">
+            <input class="input" id="barrio" list="listaBarrios" placeholder="Barrio" autocomplete="off" aria-label="Barrio" /><datalist id="listaBarrios"></datalist>
+            <input class="input hide" id="costoManual" inputmode="numeric" placeholder="Costo del domicilio" aria-label="Costo del domicilio" />
+            <input class="input" id="direccion" placeholder="Dirección" aria-label="Dirección" />
+          </div>
+          <input class="input" id="cliente" placeholder="Nombre del cliente (opcional)" aria-label="Nombre del cliente" />
+          <input class="input" id="telefono" inputmode="numeric" placeholder="Teléfono (opcional)" aria-label="Teléfono" />
+          <textarea class="input" id="nota" rows="2" placeholder="Nota del pedido (opcional)" aria-label="Nota del pedido"></textarea>
+          <div id="bloqueFactura" class="hide">
+            <div class="fila"><div><div><b>Factura electrónica</b></div><div class="muted">Se envía a la DIAN cuando vuelva el internet.</div></div><button class="toggle off" id="tgFactura" role="switch" aria-label="Factura electrónica"></button></div>
+            <div class="factura hide" id="factura">
+              <div class="grid-doc"><select class="input" id="fTipo" aria-label="Tipo de documento"><option value="13">CC</option><option value="31">NIT</option><option value="22">CE</option><option value="41">Pasaporte</option><option value="48">PPT</option></select><input class="input" id="fNumero" inputmode="numeric" placeholder="Número de documento" autocomplete="off" aria-label="Número de documento" /></div>
+              <input class="input hide" id="fDv" inputmode="numeric" maxlength="1" placeholder="Dígito de verificación" aria-label="Dígito de verificación" />
+              <input class="input" id="fNombre" placeholder="Nombre o razón social" aria-label="Nombre o razón social" />
+              <input class="input" id="fCorreo" placeholder="Correo (ahí le llega la factura)" aria-label="Correo" />
+              <div class="muted chico-txt" id="fInfo">Si ya le facturaste antes, se llena solo con el documento.</div>
+            </div>
+          </div>
+          <p class="msg" id="posMsg"></p>
+          <button class="btn pri grande" id="btnCrear" disabled>Toca productos para armar el pedido</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pedidos sin enviar -->
+    <section id="tCola" class="tab hide">
+      <div class="vacio hide" id="colaVacia"><h3>No hay pedidos sin enviar</h3><p class="muted">Aquí aparecen los pedidos tomados sin internet hasta que llegan al panel.</p></div>
+      <div class="card hide" id="colaCard">
+        <table>
+          <thead><tr><th>Sin internet</th><th>En el panel</th><th>Hora</th><th>Entrega</th><th>Total</th><th>Factura</th><th>Estado</th><th></th></tr></thead>
+          <tbody id="colaFilas"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Opciones de un producto -->
+  <div class="capa hide" id="capaOpciones">
+    <div class="hoja" role="dialog" aria-modal="true" aria-labelledby="opTitulo">
+      <div class="hoja-cab"><h3 id="opTitulo"></h3><button class="cerrar" id="opCerrar" aria-label="Cerrar">✕</button></div>
+      <div id="opGrupos"></div>
+      <input class="input" id="opNota" placeholder="Nota para la cocina (opcional)" aria-label="Nota para la cocina" />
+      <div class="op-pie">
+        <div class="stepper"><button id="opMenos" aria-label="Menos">−</button><span id="opCant">1</span><button id="opMas" aria-label="Más">+</button></div>
+        <button class="btn pri" id="opAgregar">Agregar</button>
+      </div>
+      <p class="msg" id="opMsg"></p>
     </div>
   </div>
 
-  <script src="renderer.js"></script>
+  <script src="../sin-internet/pedido.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>
