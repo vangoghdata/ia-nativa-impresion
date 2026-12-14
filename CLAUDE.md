@@ -12,6 +12,20 @@ App de escritorio (Electron) que imprime los pedidos de un negocio en una impres
 - **Quién imprime:** tabla `Dispositivos` (`imprime = true` en un solo equipo). Al activar este PC se borra `Restaurantes.fcm_token` para que el celular no imprima doble.
 - El diseño del ticket está en `plantilla.js` y se edita en `ui/disenar.html`.
 
+## Sin internet (`sin-internet/`)
+
+Con internet todo se hace en el panel y la app solo imprime. Sin internet (o con el panel caído) se abre su propio POS:
+
+- `control.js` mira cada 15 s si responden el panel (`/api/salud`) y la base. Cada 5 min baja la copia del menú con `GET /api/impresion/copia` (productos, opciones, mesas abiertas, barrios, clientes de factura).
+- Cada pedido tomado sin internet se guarda en el disco (`%APPDATA%\IA Nativa Impresion\sin-internet\cola-<negocio>.json`) antes de imprimirse, con número S-1, S-2… del día.
+- Al volver la conexión los envía en orden a `POST /api/impresion/sin-internet` con la sesión de la persona. El panel recotiza, suma a la mesa abierta si la hay, no repite un pedido ya recibido (tabla `pedidos_sin_internet`) y emite la factura electrónica de quien la pidió.
+- `pedido.js` (totales, opciones, comanda por estación) se usa en la ventana y en el proceso principal.
+
+```powershell
+npm test               # pruebas de sin-internet
+npm run sin-internet   # abre la app como si no hubiera internet (solo fuera del instalador)
+```
+
 Si el panel cambia alguna de estas tablas o columnas, hay que revisar esta app (y la de Android en `C:\Users\luisf\Proyectos\IARestaurantes`).
 
 ## Trabajar
