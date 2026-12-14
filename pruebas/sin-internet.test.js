@@ -29,7 +29,8 @@ const copia = {
   ],
   vinculos: [{ producto_id: 1, grupo_id: 10 }, { producto_id: 1, grupo_id: 11 }],
   mesas: ['1', '2', '7'],
-  abiertas: [{ pedido_id: 900, mesa: '2', total: 30000 }],
+  abiertas: [{ pedido_id: 900, mesa: '2', total: 30000, servicio: null, items: [{ nombre: 'Bandeja paisa', cantidad: 1, subtotal: 30000, opciones: [] }] }],
+  servicio_pct: 10,
   barrios: [{ id: 5, nombre: 'Palermo', costo: 5000 }],
   facturacion: true,
   clientes_factura: [],
@@ -206,4 +207,59 @@ test('sin sesión no se envía nada y se pide entrar otra vez', async () => {
   assert.equal(enviados.length, 1);
   assert.equal(control.estado().pedidos[0].estado, 'por_enviar');
   assert.ok(avisos.some((a) => a.tipo === 'aviso' && /iniciar sesión/.test(a.datos)));
+});
+
+test('mesas sin internet: se suman productos, sale la cuenta y se cierra con el servicio y cómo pagó', async () => {
+  const { g, control, impresos, enviados } = armar();
+  control._fijar(false);
+  const coca = { producto_id: 2, cantidad: 1, opciones: [] };
+  assert.deepEqual(control.mesasAbiertas().map((m) => [m.mesa, m.consumo]), [['2', 30000]]);
+
+  await control.crearPedido({ carrito: [coca], entrega: { tipo: 'mesa', mesa: '2' } });
+  await control.crearPedido({ carrito: [{ producto_id: 3, cantidad: 1, opciones: [] }], entrega: { tipo: 'mesa', mesa: '7' } });
+  await control.crearPedido({ carrito: [coca], entrega: { tipo: 'mesa', mesa: '7' } });
+  let cola = g.leerCola(10).pedidos;
+  assert.deepEqual(cola.map((p) => p.adicion), [true, false, true], 'la 7 se abrió sin internet y luego se le sumó');
+  assert.deepEqual(control.mesasAbiertas().map((m) => [m.mesa, m.consumo]), [['2', 34000], ['7', 12000]]);
+
+  // La cuenta para la mesa: lo del panel y lo de aquí, con el 10 % de servicio redondeado a la centena.
+  const c = await control.imprimirCuenta({ mesa: '2' });
+  assert.equal(c.total, 37400);
+  const cuenta = impresos[impresos.length - 1].pedido;
+  assert.match(cuenta, /1 Bandeja paisa\s+\$30\.000/);
+  assert.match(cuenta, /1 Coca Cola 400 ml\s+\$4\.000/);
+  assert.match(cuenta, /Consumo\s+\$34\.000\nServicio\s+\$3\.400/);
+  assert.equal(g.leerCola(10).pedidos.length, 3, 'pedir la cuenta no guarda nada');
+
+  await assert.rejects(control.cerrarMesa({ mesa: '7', medio: 'efectivo', pagaCon: 10000, servicio: 'pct' }), /no alcanza/);
+  const r = await control.cerrarMesa({ mesa: '2', medio: 'efectivo', pagaCon: 50000, servicio: 'pct' });
+  assert.equal(r.total, 37400);
+  assert.equal(r.devuelta, 12600);
+  const final = impresos[impresos.length - 1].pedido;
+  assert.match(final, /Pago: Efectivo\nPaga con\s+\$50\.000\nDevuelta\s+\$12\.600$/);
+  await control.cerrarMesa({ mesa: '7', medio: 'datafono', servicio: 'no' });
+  assert.deepEqual(control.mesasAbiertas(), [], 'cerradas, ya no aparecen');
+  await assert.rejects(control.cerrarMesa({ mesa: '9', medio: 'datafono' }), /no tiene la cuenta abierta/);
+
+  // Otra gente en la 7 después de cerrarla: cuenta nueva, no una adición.
+  await control.crearPedido({ carrito: [coca], entrega: { tipo: 'mesa', mesa: '7' } });
+  cola = g.leerCola(10).pedidos;
+  assert.equal(cola[cola.length - 1].adicion, false);
+
+  // Al volver el internet se envían en el orden en que pasaron.
+  control._fijar(true);
+  await control.enviar();
+  assert.deepEqual(enviados.map((e) => e.tipo || (e.pedido_id ? 'adicion' : 'pedido')), ['adicion', 'pedido', 'pedido', 'cierre', 'cierre', 'pedido']);
+  assert.deepEqual(
+    { mesa: enviados[3].mesa, pedido_id: enviados[3].pedido_id, servicio: enviados[3].servicio, medio: enviados[3].medio_pago, paga_con: enviados[3].paga_con },
+    { mesa: '2', pedido_id: 900, servicio: null, medio: 'efectivo', paga_con: 50000 },
+    'con el % del negocio, el panel lo calcula sobre lo que tiene'
+  );
+  assert.deepEqual({ servicio: enviados[4].servicio, medio: enviados[4].medio_pago, pedido_id: enviados[4].pedido_id }, { servicio: 0, medio: 'datafono', pedido_id: null });
+  assert.deepEqual(control.mesasAbiertas().map((m) => m.mesa), ['7'], 'con la copia vieja, lo enviado igual cuenta');
+
+  // Reimprimir un cierre saca la misma cuenta final.
+  const cierre = g.leerCola(10).pedidos.find((p) => p.tipo === 'cierre');
+  await control.reimprimir(cierre.id_local);
+  assert.equal(impresos[impresos.length - 1].pedido, final);
 });

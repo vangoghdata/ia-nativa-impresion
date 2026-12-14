@@ -19,7 +19,9 @@ Con internet todo se hace en el panel y la app solo imprime. Sin internet (o con
 - `control.js` mira cada 15 s si responden el panel (`/api/salud`) y la base. Cada 5 min baja la copia del menú con `GET /api/impresion/copia` (productos, opciones, mesas abiertas, barrios, clientes de factura).
 - Cada pedido tomado sin internet se guarda en el disco (`%APPDATA%\IA Nativa Impresion\sin-internet\cola-<negocio>.json`) antes de imprimirse, con número S-1, S-2… del día.
 - Al volver la conexión los envía en orden a `POST /api/impresion/sin-internet` con la sesión de la persona. El panel recotiza, suma a la mesa abierta si la hay, no repite un pedido ya recibido (tabla `pedidos_sin_internet`) y emite la factura electrónica de quien la pidió.
-- `pedido.js` (totales, opciones, comanda por estación) se usa en la ventana y en el proceso principal.
+- **Mesas:** `mesasAbiertas()` junta las abiertas de la copia (con sus productos) y las abiertas sin internet, menos las cerradas sin internet. Se les suman productos (adición), se imprime la cuenta y se cobran: el cierre (servicio, medio de pago, con cuánto paga, factura) va a la cola como `tipo: 'cierre'` y el panel lo aplica igual que al cerrar una mesa (servicio, alistar, despachado). La cuenta sale con el mismo formato que la base (`armar_cuenta`).
+- La copia se renueva cada 5 min y ~30 s después de cada cambio en los pedidos del panel.
+- `pedido.js` (totales, opciones, comanda por estación, cuenta de la mesa) se usa en la ventana y en el proceso principal.
 
 ```powershell
 npm test               # pruebas de sin-internet

@@ -35,6 +35,7 @@
     <nav class="tabs" id="tabs">
       <button class="chip" data-tab="impresion">Impresión</button>
       <button class="chip" data-tab="pos">Tomar pedido</button>
+      <button class="chip" data-tab="mesas">Mesas <span id="nMesas"></span></button>
       <button class="chip" data-tab="cola">Pedidos sin enviar <span id="nCola"></span></button>
     </nav>
 
@@ -113,6 +114,7 @@
           <input class="input" id="cliente" placeholder="Nombre del cliente (opcional)" aria-label="Nombre del cliente" />
           <input class="input" id="telefono" inputmode="numeric" placeholder="Teléfono (opcional)" aria-label="Teléfono" />
           <textarea class="input" id="nota" rows="2" placeholder="Nota del pedido (opcional)" aria-label="Nota del pedido"></textarea>
+          <div class="muted chico-txt hide" id="facturaMesaTxt">La factura electrónica se pide al cobrar la mesa.</div>
           <div id="bloqueFactura" class="hide">
             <div class="fila"><div><div><b>Factura electrónica</b></div><div class="muted">Se envía a la DIAN cuando vuelva el internet.</div></div><button class="toggle off" id="tgFactura" role="switch" aria-label="Factura electrónica"></button></div>
             <div class="factura hide" id="factura">
@@ -129,6 +131,23 @@
       </div>
     </section>
 
+    <!-- Mesas sin internet -->
+    <section id="tMesas" class="tab hide">
+      <div class="vacio hide" id="mesasConInternet">
+        <video class="nativo-vacio" src="nativo/atendiendo.mp4" poster="nativo/atendiendo.webp" autoplay muted loop playsinline aria-hidden="true"></video>
+        <h3>Con internet, las mesas se cobran en el panel</h3>
+        <p class="muted">Si se va el internet, aquí se ven las mesas abiertas para sumarles y cobrarlas.</p>
+        <button class="btn pri" id="btnPanel3">Abrir el panel</button>
+      </div>
+      <div class="vacio hide" id="mesasVacia">
+        <video class="nativo-vacio" src="nativo/jugando.mp4" poster="nativo/jugando.webp" autoplay muted loop playsinline aria-hidden="true"></video>
+        <h3>No hay mesas abiertas</h3>
+        <p class="muted">Aquí aparecen las mesas con la cuenta abierta para sumarles productos y cobrarlas.</p>
+        <button class="btn pri" id="btnNuevaMesa">Tomar pedido</button>
+      </div>
+      <div class="mesas-grid hide" id="mesasGrid"></div>
+    </section>
+
     <!-- Pedidos sin enviar -->
     <section id="tCola" class="tab hide">
       <div class="vacio hide" id="colaVacia"><video class="nativo-vacio" src="nativo/jugando.mp4" poster="nativo/jugando.webp" autoplay muted loop playsinline aria-hidden="true"></video><h3>No hay pedidos sin enviar</h3><p class="muted">Aquí aparecen los pedidos tomados sin internet hasta que llegan al panel.</p></div>
@@ -140,6 +159,48 @@
       </div>
     </section>
   </main>
+
+  <!-- La cuenta de una mesa -->
+  <div class="capa hide" id="capaMesa">
+    <div class="hoja ancha" role="dialog" aria-modal="true" aria-labelledby="mTitulo">
+      <div class="hoja-cab"><div><h3 id="mTitulo" class="sin-margen"></h3><div class="muted" id="mDesde"></div></div><button class="cerrar" id="mCerrar" aria-label="Cerrar">✕</button></div>
+      <div class="m-lineas" id="mLineas"></div>
+      <div class="m-sumas">
+        <div class="m-suma"><span>Consumo</span><span id="mConsumo"></span></div>
+        <div class="m-suma" id="mServicioFila">
+          <span class="m-serv"><button class="toggle" id="tgServicio" role="switch" aria-label="Cobrar servicio"></button> <span id="mServicioTxt">Servicio</span> <button class="enlace" id="mOtroServicio">Otro valor</button></span>
+          <span id="mServicio"></span>
+        </div>
+        <input class="input hide" id="mServicioMonto" inputmode="numeric" placeholder="¿Cuánto dio de servicio? (0 si no lo paga)" aria-label="Servicio que dio el cliente" />
+        <div class="total-fila"><span>Total</span><b id="mTotal"></b></div>
+      </div>
+
+      <div id="mAcciones">
+        <div class="botones"><button class="btn" id="mAgregar">+ Agregar productos</button><button class="btn" id="mImprimir">Imprimir cuenta</button><button class="btn pri" id="mCobrar">Cobrar y cerrar</button></div>
+      </div>
+
+      <div class="cobro hide" id="mCobro">
+        <div class="cobro-t">¿Cómo pagó?</div>
+        <div class="seg seg3" id="mMedios"><button data-medio="efectivo">Efectivo</button><button data-medio="datafono">Datáfono</button><button data-medio="transferencia">Transferencia</button></div>
+        <div id="mEfectivo" class="hide">
+          <input class="input" id="mPagaCon" inputmode="numeric" placeholder="¿Con cuánto paga? (opcional)" aria-label="Con cuánto paga" />
+          <div class="devuelta" id="mDevuelta"></div>
+        </div>
+        <div id="mBloqueFactura" class="hide">
+          <div class="fila"><div><div><b>Factura electrónica</b></div><div class="muted">Se envía a la DIAN cuando vuelva el internet.</div></div><button class="toggle off" id="tgFacturaMesa" role="switch" aria-label="Factura electrónica"></button></div>
+          <div class="factura hide" id="mfactura">
+              <div class="grid-doc"><select class="input" id="mfTipo" aria-label="Tipo de documento"><option value="13">CC</option><option value="31">NIT</option><option value="22">CE</option><option value="41">Pasaporte</option><option value="48">PPT</option></select><input class="input" id="mfNumero" inputmode="numeric" placeholder="Número de documento" autocomplete="off" aria-label="Número de documento" /></div>
+              <input class="input hide" id="mfDv" inputmode="numeric" maxlength="1" placeholder="Dígito de verificación" aria-label="Dígito de verificación" />
+              <input class="input" id="mfNombre" placeholder="Nombre o razón social" aria-label="Nombre o razón social" />
+              <input class="input" id="mfCorreo" placeholder="Correo (ahí le llega la factura)" aria-label="Correo" />
+              <div class="muted chico-txt" id="mfInfo">Si ya le facturaste antes, se llena solo con el documento.</div>
+            </div>
+        </div>
+        <div class="botones"><button class="btn" id="mVolver">Volver</button><button class="btn pri" id="mConfirmar" disabled>Elige cómo pagó</button></div>
+      </div>
+      <p class="msg" id="mMsg"></p>
+    </div>
+  </div>
 
   <!-- Opciones de un producto -->
   <div class="capa hide" id="capaOpciones">

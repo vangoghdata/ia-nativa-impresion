@@ -47,6 +47,31 @@ function crearControl({ guardado, panelUrl, supabaseUrl, supabaseKey, supabase, 
     } catch { return null; }
   }
 
+  /**
+   * Las mesas con la cuenta abierta ahora mismo: las que estaban abiertas en el panel (copia) y las que se abrieron
+   * sin internet, con lo que se les sumo, menos las que se cerraron sin internet. Lo que ya se envio antes de bajar
+   * la copia ya esta en la copia: no se cuenta dos veces.
+   */
+  function mesasAbiertas() {
+    const rid = negocio();
+    const copia = rid ? guardado.leerCopia(rid) : null;
+    if (!copia) return [];
+    const cuenta = (p) => p.estado !== 'rechazado' && (p.estado !== 'enviado' || !p.enviado_en || p.enviado_en > copia.generado);
+    const mapa = new Map();
+    for (const a of copia.abiertas || []) {
+      mapa.set(a.mesa, { mesa: a.mesa, pedido_id: a.pedido_id, desde: a.desde || null, items: a.items || [], base: (Number(a.total) || 0) - (Number(a.servicio) || 0), locales: [] });
+    }
+    for (const p of guardado.leerCola(rid).pedidos.filter(cuenta)) {
+      if (p.tipo === 'cierre') { mapa.delete(p.mesa); continue; }
+      if (!p.entrega || p.entrega.tipo !== 'mesa') continue;
+      let m = mapa.get(p.entrega.mesa);
+      if (!m) { m = { mesa: p.entrega.mesa, pedido_id: null, desde: p.tomado_en, items: [], base: 0, locales: [] }; mapa.set(m.mesa, m); }
+      m.locales.push(p);
+    }
+    const lista = [...mapa.values()].map((m) => ({ ...m, consumo: m.base + m.locales.reduce((s, p) => s + (Number(p.total_local) || 0), 0) }));
+    return lista.sort((a, b) => a.mesa.localeCompare(b.mesa, 'es', { numeric: true }));
+  }
+
   function estado() {
     const rid = negocio();
     const copia = rid ? guardado.leerCopia(rid) : null;
@@ -58,6 +83,8 @@ function crearControl({ guardado, panelUrl, supabaseUrl, supabaseKey, supabase, 
         abiertas: (copia.abiertas || []).length, barrios: (copia.barrios || []).length, facturacion: !!copia.facturacion,
       } : null,
       pedidos: cola.pedidos,
+      mesas: mesasAbiertas(),
+      servicioPct: copia ? Number(copia.servicio_pct) || 0 : 0,
       porEnviar: cola.pedidos.filter((p) => p.estado !== 'enviado').length,
       ultimoEnvio,
     };
@@ -119,10 +146,9 @@ function crearControl({ guardado, panelUrl, supabaseUrl, supabaseKey, supabase, 
     if (cola.contador.dia !== hoy) cola.contador = { dia: hoy, n: 0 };
     cola.contador.n += 1;
 
-    // A una mesa que ya tenia cuenta (en la copia o en otro pedido de hoy sin internet) se le suma.
+    // A una mesa con la cuenta abierta (en el panel o abierta sin internet, y sin cerrar) se le suma.
     const mesa = entrega.tipo === 'mesa' ? String(entrega.mesa).trim() : '';
-    const abierta = mesa ? (copia.abiertas || []).find((a) => a.mesa === mesa) : null;
-    const otraHoy = mesa ? cola.pedidos.find((p) => p.entrega.tipo === 'mesa' && p.entrega.mesa === mesa && diaColombia(p.tomado_en) === hoy) : null;
+    const abierta = mesa ? mesasAbiertas().find((m) => m.mesa === mesa) : null;
 
     const t = P.totales(copia, carrito, entrega);
     const p = {
@@ -136,7 +162,7 @@ function crearControl({ guardado, panelUrl, supabaseUrl, supabaseKey, supabase, 
       nota: (d.nota || '').trim() || null,
       factura: d.factura || null,
       pedido_id: abierta ? abierta.pedido_id : null,
-      adicion: !!(abierta || otraHoy),
+      adicion: !!abierta,
       total_local: t.total,
       estado: 'por_enviar',
       intentos: 0,
@@ -162,7 +188,84 @@ function crearControl({ guardado, panelUrl, supabaseUrl, supabaseKey, supabase, 
     const copia = guardado.leerCopia(rid);
     const p = guardado.leerCola(rid).pedidos.find((q) => q.id_local === idLocal);
     if (!p || !copia) throw new Error('Ese pedido ya no está en este PC.');
+    if (p.tipo === 'cierre') return imprimir(P.cuentaParaImprimir({ mesa: p.mesa }, p.cuenta, p.total_local, { cuando: p.tomado_en, id: p.id_local, nota: 'Copia' }));
     await imprimir(P.paraImprimir(copia, p));
+  }
+
+  /** El servicio que se cobra: el % del negocio, ninguno, o lo que el cliente decidio dar. */
+  function montoServicio(copia, mesa, servicio) {
+    if (servicio === 'no') return 0;
+    if (typeof servicio === 'number' && Number.isFinite(servicio)) return Math.max(Math.round(servicio), 0);
+    return P.servicioDe(mesa.consumo, copia.servicio_pct);
+  }
+  function mesaAbierta(nombre) {
+    const m = mesasAbiertas().find((x) => x.mesa === String(nombre || '').trim());
+    if (!m) throw new Error('Esa mesa no tiene la cuenta abierta.');
+    return m;
+  }
+
+  /** La cuenta para llevar a la mesa (antes de cobrar). No se guarda nada. */
+  async function imprimirCuenta(d) {
+    const rid = negocio();
+    const copia = guardado.leerCopia(rid);
+    if (!copia) throw new Error('Este PC aún no tiene la copia del menú.');
+    const m = mesaAbierta(d.mesa);
+    const servicio = montoServicio(copia, m, d.servicio);
+    await imprimir(P.cuentaParaImprimir(m, P.cuentaMesa(copia, m, { servicio }), m.consumo + servicio));
+    return { ok: true, total: m.consumo + servicio };
+  }
+
+  /** Cierra la cuenta de una mesa sin internet: queda en la cola (para el panel) y sale la cuenta final. */
+  async function cerrarMesa(d) {
+    const rid = negocio();
+    if (!rid) throw new Error('Primero elige el negocio.');
+    if (online === true) throw new Error('Con internet las mesas se cierran en el panel.');
+    const copia = guardado.leerCopia(rid);
+    if (!copia) throw new Error('Este PC aún no tiene la copia del menú.');
+    const m = mesaAbierta(d.mesa);
+    if (!['efectivo', 'transferencia', 'datafono'].includes(d.medio)) throw new Error('Elige cómo pagó.');
+    const servicio = montoServicio(copia, m, d.servicio);
+    const total = m.consumo + servicio;
+    const pagaCon = d.medio === 'efectivo' && Number(d.pagaCon) > 0 ? Math.round(Number(d.pagaCon)) : null;
+    if (pagaCon && pagaCon < total) throw new Error(`Con eso no alcanza: el total es ${P.pesos(total)}.`);
+    if (d.factura && (!d.factura.identificacion || !d.factura.nombre)) throw new Error('Para la factura faltan el documento y el nombre.');
+
+    const cola = guardado.leerCola(rid);
+    const hoy = diaColombia();
+    if (cola.contador.dia !== hoy) cola.contador = { dia: hoy, n: 0 };
+    cola.contador.n += 1;
+    const p = {
+      id_local: 'pc-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10),
+      tipo: 'cierre',
+      numero: `S-${cola.contador.n}`,
+      tomado_en: new Date().toISOString(),
+      mesa: m.mesa,
+      entrega: { tipo: 'mesa', mesa: m.mesa },
+      carrito: [],
+      pedido_id: m.pedido_id,
+      // null: el panel cobra su % sobre el consumo que tiene; 0 o un monto: lo que se decidio aqui.
+      servicio: d.servicio === 'no' ? 0 : typeof d.servicio === 'number' ? servicio : null,
+      medio_pago: d.medio,
+      paga_con: pagaCon,
+      factura: d.factura || null,
+      total_local: total,
+      cuenta: P.cuentaMesa(copia, m, { servicio, medio: d.medio, pagaCon }),
+      estado: 'por_enviar',
+      intentos: 0,
+      impreso: false,
+    };
+    cola.pedidos.push(p);
+    guardado.guardarCola(rid, cola);
+    let errorImpresion = null;
+    try {
+      await imprimir(P.cuentaParaImprimir(m, p.cuenta, total, { cuando: p.tomado_en, id: p.id_local, nota: p.factura ? `Factura electrónica a nombre de ${p.factura.nombre}: llega a su correo cuando vuelva el internet.` : '' }));
+      p.impreso = true;
+    } catch (e) { errorImpresion = e.message || String(e); }
+    const c2 = guardado.leerCola(rid);
+    const x = c2.pedidos.find((q) => q.id_local === p.id_local);
+    if (x) { x.impreso = p.impreso; guardado.guardarCola(rid, c2); }
+    avisarEstado();
+    return { ok: true, numero: p.numero, total, devuelta: pagaCon ? pagaCon - total : 0, impreso: p.impreso, errorImpresion };
   }
 
   /** Envia la cola al panel, en orden. Se detiene si se cae otra vez o si la sesion ya no sirve. */
@@ -182,7 +285,19 @@ function crearControl({ guardado, panelUrl, supabaseUrl, supabaseKey, supabase, 
           r = await fetch(`${panelUrl}/api/impresion/sin-internet`, {
             method: 'POST',
             headers: { authorization: `Bearer ${t}`, 'content-type': 'application/json' },
-            body: JSON.stringify({
+            body: JSON.stringify(p.tipo === 'cierre' ? {
+              restaurante_id: rid,
+              id_local: p.id_local,
+              tomado_en: p.tomado_en,
+              tipo: 'cierre',
+              mesa: p.mesa,
+              pedido_id: p.pedido_id,
+              servicio: p.servicio,
+              medio_pago: p.medio_pago,
+              paga_con: p.paga_con,
+              total_local: p.total_local,
+              factura: p.factura,
+            } : {
               restaurante_id: rid,
               id_local: p.id_local,
               tomado_en: p.tomado_en,
@@ -266,9 +381,12 @@ function crearControl({ guardado, panelUrl, supabaseUrl, supabaseKey, supabase, 
   function detener() { if (timer) clearInterval(timer); timer = null; }
   /** Al cambiar de negocio: la copia de ese negocio se baja ya. */
   function cambioNegocio() { ultimaCopia = 0; avisarEstado(); if (online) bajarCopia(); }
+  /** Algo cambio en los pedidos del panel (por ejemplo, a una mesa le sumaron algo): la copia se renueva en ~30 s. */
+  function pedirCopia() { ultimaCopia = Math.min(ultimaCopia, Date.now() - COPIA_CADA + 30000); }
 
   return {
     iniciar, detener, estado, crearPedido, reimprimir, reintentar, quitar, enviar, bajarCopia, cambioNegocio,
+    mesasAbiertas, imprimirCuenta, cerrarMesa, pedirCopia,
     copia: () => (negocio() ? guardado.leerCopia(negocio()) : null),
     // Solo para las pruebas: fija el estado de la conexion sin esperar al reloj.
     _fijar: (v) => { online = v; desde = v ? null : new Date().toISOString(); },

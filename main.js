@@ -350,7 +350,7 @@ function iniciarAgente() {
   detenerAgente();
   if (!(imprimirAqui && restauranteId && printerName)) return;
   realtimeChannel = supabase.channel('impresion-' + restauranteId)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'Pedidos_dia', filter: `restaurante_id=eq.${restauranteId}` }, () => procesarPendientes('realtime'))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'Pedidos_dia', filter: `restaurante_id=eq.${restauranteId}` }, () => { procesarPendientes('realtime'); if (sinInternet) sinInternet.pedirCopia(); })
     // Documentos que no son un pedido nuevo: adiciones y avisos. Antes no
     // habia donde ponerlos porque solo se podia imprimir algo que fuera un
     // pedido entero.
@@ -828,6 +828,8 @@ ipcMain.handle('reimprimirSinInternet', async (_e, id) => sinInternet.reimprimir
 ipcMain.handle('reintentarSinInternet', async (_e, id) => sinInternet.reintentar(id));
 ipcMain.handle('quitarSinInternet', async (_e, id) => sinInternet.quitar(id));
 ipcMain.handle('bajarCopia', async () => sinInternet.bajarCopia());
+ipcMain.handle('imprimirCuentaSinInternet', async (_e, d) => sinInternet.imprimirCuenta(d));
+ipcMain.handle('cerrarMesaSinInternet', async (_e, d) => sinInternet.cerrarMesa(d));
 ipcMain.handle('installUpdate', async () => { if (actualizacionLista) instalarActualizacion(); });
 
 // ---------- arranque ----------

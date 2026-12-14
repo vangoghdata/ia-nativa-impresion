@@ -5,7 +5,8 @@ const pesos = P.pesos;
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const hora = (ts) => {
   const d = new Date(ts);
-  return isNaN(d) ? '' : new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', hour: 'numeric', minute: '2-digit', hour12: true }).format(d).replace(/\s+/g, ' ');
+  // Con espacios que no se parten: "9:45 p. m." nunca queda en dos renglones.
+  return isNaN(d) ? '' : new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', hour: 'numeric', minute: '2-digit', hour12: true }).format(d).replace(/\s+/g, '\u00a0');
 };
 const haceCuanto = (ts) => {
   const min = Math.round((Date.now() - new Date(ts).getTime()) / 60000);
@@ -29,6 +30,8 @@ function irA(t) {
   $('tImpresion').classList.toggle('hide', t !== 'impresion');
   $('tPos').classList.toggle('hide', t !== 'pos');
   $('tCola').classList.toggle('hide', t !== 'cola');
+  $('tMesas').classList.toggle('hide', t !== 'mesas');
+  if (t === 'mesas') pintarMesas();
   if (t === 'pos') pintarPos();
 }
 document.querySelectorAll('#tabs .chip').forEach((b) => b.addEventListener('click', () => irA(b.dataset.tab)));
@@ -115,6 +118,8 @@ accion('btnTest', async () => { await window.api.testPrint(); msg('appMsg', 'Se 
 accion('btnDisenar', () => window.api.abrirDiseno());
 accion('btnPanel', () => window.api.abrirPanel());
 accion('btnPanel2', () => window.api.abrirPanel());
+accion('btnPanel3', () => window.api.abrirPanel());
+accion('btnNuevaMesa', () => { entrega = 'mesa'; irA('pos'); });
 accion('btnIrPos', () => irA('pos'));
 accion('btnLogout', () => window.api.logout());
 accion('btnCheck', () => window.api.checkUpdate());
@@ -164,7 +169,7 @@ function pintarSinInternet(s) {
   pintarEstado();
   // Se fue el internet: el POS se abre solo. Volvió: de vuelta a solo imprimir.
   if (antes && antes.online !== false && s.online === false) irA('pos');
-  if (antes && antes.online === false && s.online === true && tab === 'pos') irA(s.porEnviar || s.ultimoEnvio ? 'cola' : 'impresion');
+  if (antes && antes.online === false && s.online === true && (tab === 'pos' || tab === 'mesas')) irA(s.porEnviar || s.ultimoEnvio ? 'cola' : 'impresion');
 
   const avisos = [];
   if (s.online === false) {
@@ -185,11 +190,16 @@ function pintarSinInternet(s) {
   $('btnIrPos').disabled = s.online !== false;
   const n = s.porEnviar;
   $('nCola').innerHTML = n ? `<span class="cuenta">${n}</span>` : '';
+  const nm = s.online === false ? (s.mesas || []).length : 0;
+  $('nMesas').innerHTML = nm ? `<span class="cuenta azul">${nm}</span>` : '';
   pintarCola();
   if (tab === 'pos') pintarPos();
+  if (tab === 'mesas') pintarMesas();
+  if (mesaVista) pintarMesa();
 }
 
 function textoEntrega(p) {
+  if (p.tipo === 'cierre') return `Cobro mesa ${p.mesa} · ${({ efectivo: 'Efectivo', datafono: 'Datáfono', transferencia: 'Transferencia' })[p.medio_pago] || ''}`;
   const e = p.entrega || {};
   const base = e.tipo === 'mesa' ? `Mesa ${e.mesa}${p.adicion ? ' · adición' : ''}` : e.tipo === 'domicilio' ? 'Domicilio' : 'Recoge';
   return p.cliente ? `${base} · ${p.cliente}` : base;
@@ -303,8 +313,11 @@ function pintarCarrito() {
   $('campoMesa').classList.toggle('hide', entrega !== 'mesa');
   $('campoDomicilio').classList.toggle('hide', entrega !== 'domicilio');
   $('costoManual').classList.toggle('hide', !(entrega === 'domicilio' && $('barrio').value.trim() && !ent.barrio_id));
-  const abierta = entrega === 'mesa' && ent.mesa ? (copia.abiertas || []).find((a) => a.mesa === ent.mesa) : null;
-  $('mesaInfo').textContent = abierta ? `La mesa ${ent.mesa} tiene la cuenta abierta (${pesos(abierta.total)}): esto se le suma.` : '';
+  const abierta = entrega === 'mesa' && ent.mesa ? ((sin && sin.mesas) || []).find((m) => m.mesa === ent.mesa) : null;
+  $('mesaInfo').textContent = abierta ? `La mesa ${ent.mesa} tiene la cuenta abierta (${pesos(abierta.consumo)}): esto se le suma.` : '';
+  // En la mesa la factura se pide al cobrar, con todo lo que consumió.
+  $('bloqueFactura').classList.toggle('hide', !copia.facturacion || entrega === 'mesa');
+  $('facturaMesaTxt').classList.toggle('hide', !copia.facturacion || entrega !== 'mesa');
   $('tgFactura').classList.toggle('off', !conFactura);
   $('factura').classList.toggle('hide', !conFactura);
   $('fDv').classList.toggle('hide', $('fTipo').value !== '31');
@@ -321,15 +334,34 @@ $('lineas').addEventListener('click', (ev) => {
 $('entrega').addEventListener('click', (ev) => { if (!ev.target.dataset.e) return; entrega = ev.target.dataset.e; pintarCarrito(); });
 ['mesa', 'barrio', 'costoManual', 'fTipo'].forEach((id) => $(id).addEventListener('input', pintarCarrito));
 $('tgFactura').addEventListener('click', () => { conFactura = !conFactura; pintarCarrito(); });
-$('fNumero').addEventListener('input', () => {
-  const n = $('fNumero').value.replace(/[^0-9A-Za-z]/g, '');
-  const c = (copia.clientes_factura || []).find((x) => x.identificacion === n && x.tipo_documento === $('fTipo').value);
+// Los datos de la factura: en el pedido (prefijo '') y al cobrar la mesa (prefijo 'm').
+function autollenarFactura(pre) {
+  const n = $(pre + 'fNumero').value.replace(/[^0-9A-Za-z]/g, '');
+  const c = ((copia && copia.clientes_factura) || []).find((x) => x.identificacion === n && x.tipo_documento === $(pre + 'fTipo').value);
   if (c) {
-    $('fNombre').value = c.nombre || '';
-    $('fCorreo').value = c.correo || '';
-    if (c.dv) $('fDv').value = c.dv;
-    $('fInfo').textContent = 'Datos de la última factura a este cliente.';
-  } else $('fInfo').textContent = 'Si ya le facturaste antes, se llena solo con el documento.';
+    $(pre + 'fNombre').value = c.nombre || '';
+    $(pre + 'fCorreo').value = c.correo || '';
+    if (c.dv) $(pre + 'fDv').value = c.dv;
+    $(pre + 'fInfo').textContent = 'Datos de la última factura a este cliente.';
+  } else $(pre + 'fInfo').textContent = 'Si ya le facturaste antes, se llena solo con el documento.';
+}
+function leerFactura(pre) {
+  const tipo = $(pre + 'fTipo').value;
+  const f = {
+    tipo_documento: tipo,
+    identificacion: $(pre + 'fNumero').value.replace(tipo === '41' ? /[^0-9A-Za-z]/g : /\D/g, ''),
+    dv: tipo === '31' ? $(pre + 'fDv').value.replace(/\D/g, '') || null : null,
+    organizacion: tipo === '31' ? '1' : '2',
+    nombre: $(pre + 'fNombre').value.trim(),
+    correo: $(pre + 'fCorreo').value.trim() || null,
+  };
+  if (f.identificacion.length < 5) throw new Error('El número de documento está incompleto.');
+  if (f.nombre.length < 3) throw new Error('Escribe el nombre o la razón social.');
+  return f;
+}
+['', 'm'].forEach((pre) => {
+  $(pre + 'fNumero').addEventListener('input', () => autollenarFactura(pre));
+  $(pre + 'fTipo').addEventListener('change', () => { $(pre + 'fDv').classList.toggle('hide', $(pre + 'fTipo').value !== '31'); autollenarFactura(pre); });
 });
 
 function limpiarPedido() {
@@ -343,25 +375,14 @@ $('btnCrear').addEventListener('click', async () => {
   boton.disabled = true;
   msg('posMsg', '');
   try {
-    let factura = null;
-    if (conFactura) {
-      const tipo = $('fTipo').value;
-      factura = {
-        tipo_documento: tipo,
-        identificacion: $('fNumero').value.replace(tipo === '41' ? /[^0-9A-Za-z]/g : /\D/g, ''),
-        dv: tipo === '31' ? $('fDv').value.replace(/\D/g, '') || null : null,
-        organizacion: tipo === '31' ? '1' : '2',
-        nombre: $('fNombre').value.trim(),
-        correo: $('fCorreo').value.trim() || null,
-      };
-      if (factura.identificacion.length < 5) throw new Error('El número de documento está incompleto.');
-      if (factura.nombre.length < 3) throw new Error('Escribe el nombre o la razón social.');
-    }
+    const factura = conFactura && entrega !== 'mesa' ? leerFactura('') : null;
     const r = await window.api.crearSinInternet({
       carrito, entrega: entregaActual(),
       cliente: $('cliente').value, telefono: $('telefono').value, nota: $('nota').value, factura,
     });
+    const eraMesa = entrega === 'mesa' ? $('mesa').value.trim() : '';
     limpiarPedido();
+    if (eraMesa) entrega = 'mesa';
     msg('posMsg', r.impreso ? `Pedido ${r.numero} guardado e impreso.` : `Pedido ${r.numero} guardado, pero no salió impreso. ${String(r.errorImpresion || "").replace(/\.*$/, "")}. Reimprímelo desde Pedidos sin enviar.`, r.impreso ? 'ok' : 'err');
   } catch (e) {
     msg('posMsg', (e && e.message || String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'err');
@@ -369,6 +390,126 @@ $('btnCrear').addEventListener('click', async () => {
     pintarCarrito();
   }
 });
+
+// ---------------------------------------------------------------- mesas sin internet
+const errorDe = (e) => (e && e.message || String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+let mesaVista = null;      // el nombre de la mesa abierta en la hoja
+let servicioModo = 'pct';  // 'pct' | 'no' | 'monto'
+let medio = null;
+let facturaMesa = false;
+
+function pintarMesas() {
+  const online = !sin || sin.online !== false;
+  const mesas = (sin && sin.mesas) || [];
+  $('mesasConInternet').classList.toggle('hide', !online);
+  $('mesasVacia').classList.toggle('hide', online || mesas.length > 0);
+  $('mesasGrid').classList.toggle('hide', online || !mesas.length);
+  if (online) return;
+  $('mesasGrid').innerHTML = mesas.map((m) => {
+    const n = (m.items || []).reduce((s, i) => s + (Number(i.cantidad) || 0), 0) + m.locales.reduce((s, p) => s + p.carrito.reduce((a, l) => a + l.cantidad, 0), 0);
+    const local = m.locales.length ? '<span class="tag ambar">Con productos sin enviar</span>' : '';
+    return `<button class="mesa" data-mesa="${esc(m.mesa)}"><div class="mesa-n">Mesa ${esc(m.mesa)}</div><div class="muted">${n} ${n === 1 ? 'producto' : 'productos'}${m.desde ? ' · desde las ' + hora(m.desde) : ''}</div><div class="mesa-t">${pesos(m.consumo)}</div>${local}</button>`;
+  }).join('');
+}
+$('mesasGrid').addEventListener('click', (ev) => { const b = ev.target.closest('[data-mesa]'); if (b) abrirMesa(b.dataset.mesa); });
+
+async function abrirMesa(nombre) {
+  if (!copia) copia = await window.api.copiaSinInternet();
+  mesaVista = nombre; servicioModo = (sin && sin.servicioPct) ? 'pct' : 'no'; medio = null; facturaMesa = false;
+  ['mServicioMonto', 'mPagaCon', 'mfNumero', 'mfDv', 'mfNombre', 'mfCorreo'].forEach((id) => { $(id).value = ''; });
+  $('mCobro').classList.add('hide'); $('mAcciones').classList.remove('hide');
+  msg('mMsg', '');
+  pintarMesa();
+  $('capaMesa').classList.remove('hide');
+}
+function cerrarHojaMesa() { $('capaMesa').classList.add('hide'); mesaVista = null; }
+function mesaActual() { return ((sin && sin.mesas) || []).find((m) => m.mesa === mesaVista); }
+function servicioActual(m) {
+  if (servicioModo === 'no') return 0;
+  if (servicioModo === 'monto') return Math.max(Number($('mServicioMonto').value.replace(/\D/g, '')) || 0, 0);
+  return P.servicioDe(m.consumo, sin.servicioPct);
+}
+function servicioParaEnviar() {
+  if (servicioModo === 'no') return 'no';
+  if (servicioModo === 'monto') return Math.max(Number($('mServicioMonto').value.replace(/\D/g, '')) || 0, 0);
+  return 'pct';
+}
+function pintarMesa() {
+  const m = mesaActual();
+  if (!m) { cerrarHojaMesa(); return; }
+  $('mTitulo').textContent = `Mesa ${m.mesa}`;
+  $('mDesde').textContent = m.desde ? `Abierta desde las ${hora(m.desde)}` : '';
+  const lineas = P.productosDeMesa(copia, m);
+  const nLocales = m.locales.reduce((s, p) => s + p.carrito.length, 0);
+  $('mLineas').innerHTML = lineas.map((i, k) => `<div class="m-linea"><div>${i.cantidad} ${esc(i.nombre)}${k >= lineas.length - nLocales ? '<span class="tag ambar">Sin internet</span>' : ''}${i.opciones.length ? `<div class="muted">${i.opciones.map((o) => esc(o.nombre) + (o.unidades > 1 ? ' x' + o.unidades : '')).join(', ')}</div>` : ''}</div><b>${pesos(i.subtotal)}</b></div>`).join('') || '<div class="muted">Sin productos.</div>';
+  const servicio = servicioActual(m);
+  $('mConsumo').textContent = pesos(m.consumo);
+  $('mServicioFila').classList.toggle('hide', !sin.servicioPct && servicioModo !== 'monto');
+  $('tgServicio').classList.toggle('off', servicioModo === 'no');
+  $('tgServicio').setAttribute('aria-checked', String(servicioModo !== 'no'));
+  $('mServicioTxt').textContent = servicioModo === 'monto' ? 'Servicio (lo que dio)' : `Servicio ${sin.servicioPct || 0} %`;
+  $('mServicioMonto').classList.toggle('hide', servicioModo !== 'monto');
+  $('mServicio').textContent = pesos(servicio);
+  const total = m.consumo + servicio;
+  $('mTotal').textContent = pesos(total);
+  document.querySelectorAll('#mMedios button').forEach((b) => b.classList.toggle('on', b.dataset.medio === medio));
+  $('mEfectivo').classList.toggle('hide', medio !== 'efectivo');
+  const pagaCon = Number($('mPagaCon').value.replace(/\D/g, '')) || 0;
+  $('mDevuelta').textContent = medio === 'efectivo' && pagaCon ? (pagaCon >= total ? `Devuelta: ${pesos(pagaCon - total)}` : `Faltan ${pesos(total - pagaCon)}`) : '';
+  $('mDevuelta').style.color = pagaCon && pagaCon < total ? 'var(--rojo)' : '';
+  $('mBloqueFactura').classList.toggle('hide', !copia.facturacion);
+  $('tgFacturaMesa').classList.toggle('off', !facturaMesa);
+  $('mfactura').classList.toggle('hide', !facturaMesa);
+  $('mfDv').classList.toggle('hide', $('mfTipo').value !== '31');
+  $('mConfirmar').disabled = !medio || (medio === 'efectivo' && pagaCon > 0 && pagaCon < total);
+  $('mConfirmar').textContent = medio ? `Cobrar ${pesos(total)} y cerrar la mesa` : 'Elige cómo pagó';
+}
+$('mCerrar').addEventListener('click', cerrarHojaMesa);
+$('capaMesa').addEventListener('click', (ev) => { if (ev.target === $('capaMesa')) cerrarHojaMesa(); });
+$('tgServicio').addEventListener('click', () => { servicioModo = servicioModo === 'no' ? 'pct' : 'no'; pintarMesa(); });
+$('mOtroServicio').addEventListener('click', () => { servicioModo = 'monto'; pintarMesa(); $('mServicioMonto').focus(); });
+['mServicioMonto', 'mPagaCon'].forEach((id) => $(id).addEventListener('input', pintarMesa));
+$('mMedios').addEventListener('click', (ev) => { if (!ev.target.dataset.medio) return; medio = ev.target.dataset.medio; pintarMesa(); if (medio === 'efectivo') $('mPagaCon').focus(); });
+$('tgFacturaMesa').addEventListener('click', () => { facturaMesa = !facturaMesa; pintarMesa(); });
+$('mAgregar').addEventListener('click', () => {
+  const nombre = mesaVista;
+  cerrarHojaMesa();
+  entrega = 'mesa';
+  $('mesa').value = nombre;
+  irA('pos');
+  $('buscar').focus();
+});
+$('mImprimir').addEventListener('click', async () => {
+  try { await window.api.imprimirCuentaSinInternet({ mesa: mesaVista, servicio: servicioParaEnviar() }); msg('mMsg', 'Se envió la cuenta a la impresora.', 'ok'); }
+  catch (e) { msg('mMsg', errorDe(e), 'err'); }
+});
+$('mCobrar').addEventListener('click', () => { $('mAcciones').classList.add('hide'); $('mCobro').classList.remove('hide'); msg('mMsg', ''); });
+$('mVolver').addEventListener('click', () => { $('mCobro').classList.add('hide'); $('mAcciones').classList.remove('hide'); medio = null; pintarMesa(); });
+$('mConfirmar').addEventListener('click', async () => {
+  $('mConfirmar').disabled = true;
+  const nombre = mesaVista;
+  try {
+    const r = await window.api.cerrarMesaSinInternet({
+      mesa: nombre, servicio: servicioParaEnviar(), medio,
+      pagaCon: Number($('mPagaCon').value.replace(/\D/g, '')) || null,
+      factura: facturaMesa ? leerFactura('m') : null,
+    });
+    cerrarHojaMesa();
+    const devuelta = r.devuelta ? ` Devuelta: ${pesos(r.devuelta)}.` : '';
+    mostrarAvisoMesa(r.impreso ? `Mesa ${nombre} cerrada por ${pesos(r.total)}.${devuelta}` : `Mesa ${nombre} cerrada por ${pesos(r.total)}, pero la cuenta no salió impresa. Reimprímela desde Pedidos sin enviar.${devuelta}`, r.impreso ? 'ok' : 'err');
+  } catch (e) {
+    msg('mMsg', errorDe(e), 'err');
+    pintarMesa();
+  }
+});
+function mostrarAvisoMesa(texto, tipo) {
+  let el = $('mesasMsg');
+  if (!el) { el = document.createElement('p'); el.id = 'mesasMsg'; $('tMesas').prepend(el); }
+  el.className = 'msg aviso-mesa ' + tipo;
+  el.textContent = texto;
+  clearTimeout(mostrarAvisoMesa.t);
+  mostrarAvisoMesa.t = setTimeout(() => { el.textContent = ''; }, 12000);
+}
 
 // ---------------------------------------------------------------- opciones de un producto
 let abierto = null; // { producto_id, elegidas: Map(id -> unidades), cantidad }
@@ -422,7 +563,11 @@ $('opAgregar').addEventListener('click', () => {
   agregar({ producto_id: abierto.producto_id, cantidad: abierto.cantidad, opciones, nota: $('opNota').value.trim() });
   cerrarOpciones();
 });
-document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && abierto) cerrarOpciones(); });
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Escape') return;
+  if (abierto) cerrarOpciones();
+  else if (mesaVista) cerrarHojaMesa();
+});
 
 // ---------------------------------------------------------------- arranque
 // Nativo se mueve solo si la persona no pidió menos movimiento en Windows.

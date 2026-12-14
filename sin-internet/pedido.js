@@ -191,8 +191,69 @@ function paraImprimir(copia, p) {
 
 const pesos = (n) => '$' + Math.round(Number(n) || 0).toLocaleString('es-CO');
 
+// ---------------------------------------------------------------- la cuenta de la mesa
+// Igual que la base (armar_cuenta, armar_cuenta_mesa y alistar_pedido): un renglon por producto con su valor a la
+// derecha en 32 columnas, las opciones debajo, y al final Consumo, Servicio y como pago.
+const miles = (n) => String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const renglon = (texto, monto) => String(texto).slice(0, 21).padEnd(21) + ('$' + miles(monto)).padStart(11);
+const conUnidades = (nombre, u) => `  + ${nombre}${(u || 1) > 1 ? ' x' + u : ''}`;
+
+/** El servicio sobre el consumo, redondeado a la centena como en el panel. */
+function servicioDe(consumo, pct) {
+  return Math.round(((Number(consumo) || 0) * (Number(pct) || 0)) / 100 / 100) * 100;
+}
+
+/** Los productos de una mesa: lo que ya tenia en el panel (copia) y lo que se le sumo sin internet. */
+function productosDeMesa(copia, mesa) {
+  const lista = (mesa.items || []).map((i) => ({
+    nombre: i.nombre, cantidad: i.cantidad, subtotal: i.subtotal,
+    opciones: (i.opciones || []).map((o) => ({ nombre: o.nombre, unidades: o.unidades, precio: o.precio })),
+  }));
+  for (const p of mesa.locales || []) {
+    for (const l of p.carrito || []) {
+      lista.push({
+        nombre: nombreProducto(copia, l.producto_id), cantidad: l.cantidad,
+        subtotal: precioUnidad(copia, l) * l.cantidad,
+        opciones: (l.opciones || []).map((o) => ({ nombre: nombreOpcion(copia, o.id), unidades: o.unidades || 1, precio: 0 })),
+        nota: l.nota || '',
+      });
+    }
+  }
+  return lista;
+}
+
+/** El texto de la cuenta. Con medio de pago es la cuenta final (cierre); sin el, la que se lleva a la mesa. */
+function cuentaMesa(copia, mesa, { servicio = 0, medio = null, pagaCon = null } = {}) {
+  const lineas = [];
+  for (const i of productosDeMesa(copia, mesa)) {
+    lineas.push(renglon(`${i.cantidad} ${i.nombre}`, i.subtotal));
+    for (const o of i.opciones) lineas.push(o.precio > 0 ? renglon(conUnidades(o.nombre, o.unidades), o.precio) : conUnidades(o.nombre, o.unidades).slice(0, 32));
+  }
+  const total = (Number(mesa.consumo) || 0) + (Number(servicio) || 0);
+  lineas.push('-'.repeat(32));
+  lineas.push(renglon('Consumo', mesa.consumo));
+  if (servicio > 0) lineas.push(renglon('Servicio', servicio));
+  if (medio) {
+    lineas.push('Pago: ' + medio.charAt(0).toUpperCase() + medio.slice(1));
+    if (medio === 'efectivo' && Number(pagaCon) > total) {
+      lineas.push(renglon('Paga con', pagaCon));
+      lineas.push(renglon('Devuelta', Number(pagaCon) - total));
+    }
+  }
+  return lineas.join('\n');
+}
+
+/** La cuenta como la fila que imprime la app (la plantilla la reconoce por el renglon de Consumo). */
+function cuentaParaImprimir(mesa, texto, total, { cuando = new Date().toISOString(), id = 'cuenta-' + mesa.mesa, nota = '' } = {}) {
+  return {
+    id, created_at: cuando, numero: 'Mostrador', cliente: null, tipo_entrega: 'mesa', mesa: mesa.mesa,
+    Barrio: 'Restaurante', Direccion: `Mesa ${mesa.mesa}`, nota: [nota, 'Sin internet'].filter(Boolean).join(' · '),
+    valor: total, pedido: texto, _numeroDia: '',
+  };
+}
+
 // La misma cuenta en la ventana (total del carrito) y en el proceso principal (lo que se guarda e imprime).
-const Pedido = { gruposDe, problemaOpciones, precioUnidad, costoEntrega, totales, payload, comanda, encabezado, paraImprimir, horaComanda, pesos };
+const Pedido = { gruposDe, problemaOpciones, precioUnidad, costoEntrega, totales, payload, comanda, encabezado, paraImprimir, horaComanda, pesos, servicioDe, productosDeMesa, cuentaMesa, cuentaParaImprimir };
 if (typeof module !== 'undefined' && module.exports) module.exports = Pedido;
 else window.PedidoSinInternet = Pedido;
 })();

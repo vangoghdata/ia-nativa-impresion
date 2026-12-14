@@ -38,6 +38,8 @@ contextBridge.exposeInMainWorld('api', {
   reintentarSinInternet: (id) => ipcRenderer.invoke('reintentarSinInternet', id),
   quitarSinInternet: (id) => ipcRenderer.invoke('quitarSinInternet', id),
   bajarCopia: () => ipcRenderer.invoke('bajarCopia'),
+  imprimirCuentaSinInternet: (d) => ipcRenderer.invoke('imprimirCuentaSinInternet', d),
+  cerrarMesaSinInternet: (d) => ipcRenderer.invoke('cerrarMesaSinInternet', d),
   onSinInternet: (cb) => ipcRenderer.on('sin-internet', (_e, s) => cb(s)),
   onAviso: (cb) => ipcRenderer.on('aviso', (_e, m) => cb(m)),
 });
