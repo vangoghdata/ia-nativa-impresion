@@ -39,7 +39,7 @@ function printRaw(printerName, buffer) {
 
   const hp = [null];
   if (!OpenPrinterW(printerName, hp, null) || !hp[0]) {
-    throw new Error(`No se pudo abrir la impresora "${printerName}". Revisa que el nombre sea exacto y que este encendida.`);
+    throw new Error(`No se pudo abrir la impresora "${printerName}". Revisa que el nombre sea exacto y que esté encendida.`);
   }
   const handle = hp[0];
   try {

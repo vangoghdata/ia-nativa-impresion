@@ -78,6 +78,15 @@ select:focus, .input:focus, .buscar:focus { border-color: var(--indigo-300); bac
 .sub { color: #4b5563; margin: 0 0 18px; }
 .login { width: 380px; text-align: center; padding: 28px; }
 
+/* Nativo */
+.logo img { border-radius: 8px; display: block; }
+.nativo-login { width: 132px; height: 132px; border-radius: 50%; object-fit: cover; display: block; margin: 0 auto 14px; background: #fff; }
+.nativo-vacio { width: 180px; height: 240px; object-fit: cover; border-radius: 22px; display: block; margin: 0 auto 18px; background: #0f1a3d; }
+.nativo-mini { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; flex: none; background: #0f1a3d; }
+.con-nativo { display: flex; align-items: center; gap: 16px; }
+.aviso img { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex: none; background: #fff; }
+.aviso { align-items: center; }
+
 /* Avisos */
 .avisos:empty { display: none; }
 .aviso { border-radius: 14px; padding: 12px 16px; display: flex; gap: 12px; align-items: flex-start; margin-bottom: 16px; line-height: 1.45; }

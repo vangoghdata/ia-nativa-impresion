@@ -9,6 +9,10 @@ globalThis.WebSocket = globalThis.WebSocket || require('ws');
 
 const { app, BrowserWindow, Tray, Menu, ipcMain, shell, nativeImage, Notification } = require('electron');
 const path = require('path');
+// Los datos (sesion, negocio, impresora, cola sin internet) viven siempre en la misma carpeta,
+// aunque cambie el nombre de la app: asi nadie tiene que volver a entrar al actualizar.
+app.setName('IA Nativa');
+if (app.isPackaged || !process.env.IAN_CARPETA_DATOS) app.setPath('userData', path.join(app.getPath('appData'), 'ia-nativa-impresion'));
 const fs = require('fs');
 const os = require('os');
 const http = require('http');
@@ -155,12 +159,13 @@ function getDeviceId() {
 function createWindow() {
   win = new BrowserWindow({
     width: 1180, height: 800, minWidth: 960, minHeight: 640, show: false, icon: ICON_PATH,
-    title: 'IA Nativa Impresión', backgroundColor: '#ffffff',
+    title: 'IA Nativa', backgroundColor: '#ffffff',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   win.removeMenu();
   win.loadFile(path.join(__dirname, 'ui', 'index.html'));
   win.on('close', (e) => { if (!app.isQuitting) { e.preventDefault(); win.hide(); } });
+  win.on('blur', () => marcarActividad());
 }
 // Ventana aparte para disenar: necesita espacio para la lista y la vista
 // previa lado a lado, y la principal es angosta a proposito.
@@ -181,7 +186,7 @@ function createTray() {
   let icon = nativeImage.createFromPath(ICON_PATH);
   if (!icon.isEmpty()) icon = icon.resize({ width: 16, height: 16 });
   tray = new Tray(icon);
-  tray.setToolTip('IA Nativa - Impresion');
+  tray.setToolTip('IA Nativa');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Abrir', click: () => win.show() },
     { label: 'Imprimir ticket de prueba', click: () => imprimirPrueba().catch((e) => console.error(e.message)) },
@@ -439,6 +444,7 @@ async function procesarImpresiones(origen) {
 // los estilos, el ancho del rollo y el corte por estacion los sigue
 // poniendo esta app, que es la que sabe como se ve el papel aqui.
 async function imprimirDocumentoCola(doc) {
+  marcarActividad();
   if (doc.tipo === 'aviso') {
     return imprimirPedido({
       id: 'aviso', created_at: doc.created_at, numero: '',
@@ -507,6 +513,7 @@ function partirPorEstacion(texto) {
 const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function imprimirPedido(pedido) {
+  marcarActividad();
   const nd = pedido._numeroDia != null ? pedido._numeroDia : await numeroDelDia(pedido);
   // Que papel es (comanda o cuenta) lo dice el propio texto; la plantilla
   // de ese papel decide que sale y en que orden.
@@ -651,10 +658,53 @@ function setupUpdater() {
   autoUpdater.on('update-available', (info) => { sendUpdate({ state: 'available', version: info.version }); manualCheck = false; });
   autoUpdater.on('update-not-available', () => { sendUpdate({ state: 'none', manual: manualCheck }); manualCheck = false; });
   autoUpdater.on('download-progress', (p) => sendUpdate({ state: 'downloading', percent: Math.round(p.percent) }));
-  autoUpdater.on('update-downloaded', (info) => sendUpdate({ state: 'ready', version: info.version }));
+  autoUpdater.on('update-downloaded', (info) => { actualizacionLista = info.version; sendUpdate({ state: 'ready', version: info.version }); });
   autoUpdater.on('error', (err) => { sendUpdate({ state: 'error', manual: manualCheck, message: String(err && err.message || err) }); manualCheck = false; });
+  // Solo para probar la actualizacion en este PC: otra fuente local y menos espera.
+  const fuentePrueba = process.env.IAN_ACTUALIZAR_DESDE;
+  if (fuentePrueba && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(fuentePrueba)) {
+    autoUpdater.setFeedURL({ provider: 'generic', url: fuentePrueba });
+    QUIETO_MS = 5000;
+  }
   buscarActualizaciones(false);
-  setInterval(() => buscarActualizaciones(false), 6 * 60 * 60 * 1000);
+  setInterval(() => buscarActualizaciones(false), 3 * 60 * 60 * 1000);
+  setInterval(instalarSiEstaQuieto, QUIETO_MS < 60000 ? 5000 : 60 * 1000);
+}
+
+// ---------- actualizacion sin preguntas ----------
+// La version nueva baja sola. Se instala sin ventanas ni pasos en un momento quieto:
+// nada imprimiendo hace 3 min, nadie usando la ventana, con internet y sin pedidos
+// por enviar. La app se cierra y vuelve a abrir sola en unos segundos; lo que llegue
+// mientras tanto se imprime al volver (queda con impreso = false). Si el PC se apaga
+// antes, se instala al apagar (autoInstallOnAppQuit).
+let actualizacionLista = null;
+let ultimaActividad = Date.now();
+let QUIETO_MS = 3 * 60 * 1000;
+function marcarActividad() { ultimaActividad = Date.now(); }
+const MARCA_ACTUALIZACION = () => path.join(userData, 'actualizacion.json');
+function instalarSiEstaQuieto() {
+  if (!actualizacionLista) return;
+  if (Date.now() - ultimaActividad < QUIETO_MS) return;
+  if (win && !win.isDestroyed() && win.isVisible() && win.isFocused()) return;
+  const est = sinInternet ? sinInternet.estado() : null;
+  if (est && (est.online === false || est.porEnviar > 0)) return;
+  instalarActualizacion();
+}
+function instalarActualizacion() {
+  try {
+    fs.writeFileSync(MARCA_ACTUALIZACION(), JSON.stringify({ version: actualizacionLista, oculta: !(win && !win.isDestroyed() && win.isVisible()), en: Date.now() }));
+  } catch {}
+  log.info('[actualizacion] instalando ' + actualizacionLista + ' sin preguntas');
+  app.isQuitting = true;
+  autoUpdater.quitAndInstall(true, true);
+}
+// Al volver de una actualizacion: la ventana queda como estaba y se avisa la version nueva.
+function leerMarcaActualizacion() {
+  try {
+    const m = JSON.parse(fs.readFileSync(MARCA_ACTUALIZACION(), 'utf8'));
+    fs.unlinkSync(MARCA_ACTUALIZACION());
+    return Date.now() - m.en < 15 * 60 * 1000 ? m : null;
+  } catch { return null; }
 }
 
 // ---------- estado hacia la UI ----------
@@ -778,7 +828,7 @@ ipcMain.handle('reimprimirSinInternet', async (_e, id) => sinInternet.reimprimir
 ipcMain.handle('reintentarSinInternet', async (_e, id) => sinInternet.reintentar(id));
 ipcMain.handle('quitarSinInternet', async (_e, id) => sinInternet.quitar(id));
 ipcMain.handle('bajarCopia', async () => sinInternet.bajarCopia());
-ipcMain.handle('installUpdate', async () => { app.isQuitting = true; autoUpdater.quitAndInstall(); });
+ipcMain.handle('installUpdate', async () => { if (actualizacionLista) instalarActualizacion(); });
 
 // ---------- arranque ----------
 const gotLock = app.requestSingleInstanceLock();
@@ -791,13 +841,22 @@ if (!gotLock) {
     loadConfig();
     createWindow();
     createTray();
-    app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
+    if (app.isPackaged) {
+      // Abre sola al prender el PC, oculta en la bandeja. Con nombre fijo: las versiones viejas
+      // se anotaban con otros nombres y apuntaban al .exe anterior; esas entradas se quitan.
+      app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'], name: 'IA Nativa' });
+      for (const viejo of ['ELECTRON.APP.IA NATIVA IMPRESION', 'ELECTRON.APP.IA NATIVA', 'cloud.ianativa.impresion']) {
+        try { app.setLoginItemSettings({ openAtLogin: false, name: viejo }); } catch {}
+      }
+    }
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (session && session.access_token) supabase.realtime.setAuth(session.access_token);
       if (session && imprimirAqui && restauranteId && printerName) iniciarAgente();
     } catch (e) { console.error(e); }
-    if (!process.argv.includes('--hidden')) win.show();
+    const vuelta = leerMarcaActualizacion();
+    if (vuelta) setTimeout(() => sendUpdate({ state: 'instalada', version: vuelta.version }), 1500);
+    if (!process.argv.includes('--hidden') && !(vuelta && vuelta.oculta)) win.show();
     sendStatus();
     setupUpdater();
     iniciarSinInternet();

@@ -1,7 +1,7 @@
 {
   "name": "ia-nativa-impresion",
-  "version": "1.1.0",
-  "description": "Agente de impresion de pedidos para IA Nativa (Windows)",
+  "version": "1.1.1",
+  "description": "IA Nativa: imprime los pedidos del panel y sigue tomando pedidos cuando no hay internet.",
   "author": "IA Nativa",
   "main": "main.js",
   "scripts": {
@@ -24,7 +24,7 @@
   },
   "build": {
     "appId": "cloud.ianativa.impresion",
-    "productName": "IA Nativa Impresion",
+    "productName": "IA Nativa",
     "artifactName": "IA-Nativa-Impresion-Setup.${ext}",
     "files": [
       "main.js",
@@ -49,12 +49,13 @@
       "icon": "build/icon.ico"
     },
     "nsis": {
-      "oneClick": false,
+      "oneClick": true,
       "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
+      "runAfterFinish": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "IA Nativa Impresion"
+      "shortcutName": "IA Nativa",
+      "deleteAppDataOnUninstall": false
     },
     "publish": [
       {

@@ -1,4 +1,4 @@
-# IA Nativa Impresión (app de Windows)
+# IA Nativa (app de Windows)
 
 App de escritorio (Electron) que imprime los pedidos de un negocio en una impresora USB. El dueño la instala desde la web, entra con Google, elige su negocio y su impresora, y queda en la bandeja del sistema.
 
@@ -42,6 +42,12 @@ npm start          # abre la app sin instalar (sin actualizaciones automáticas)
 3. `$env:GH_TOKEN = (gh auth token); npm run publish` sube el instalador a un Release de GitHub.
 4. El Release queda como borrador: publícalo (`gh release edit vX.Y.Z --draft=false`). Solo los publicados llegan a los equipos (al abrir y cada 6 h).
 
+**Las actualizaciones no preguntan nada:** la versión nueva baja sola y se instala sin ventanas en un momento quieto (nada imprimiendo hace 3 min, nadie usando la ventana, con internet y sin pedidos por enviar); la app vuelve a abrir sola en unos 20 s, oculta si lo estaba. Si el PC se apaga antes, se instala al apagar. El instalador es de un clic (`oneClick`).
+
+**No cambies** `appId` ni `name` en `package.json`: el primero hace que la versión nueva reemplace a la vieja y el segundo es la carpeta de datos (`%APPDATA%\ia-nativa-impresion`, fijada en `main.js`). El nombre visible (`productName`) sí se puede cambiar. `artifactName` tampoco: el enlace de descarga del panel lo usa.
+
+Para probar una actualización en este PC sin publicar: arma dos versiones (`npx electron-builder --win --publish never -c.directories.output=<carpeta>`, la de prueba con versión `X-prueba.1`), instala la de prueba, sirve la carpeta de la final en `http://127.0.0.1:<puerto>` y abre la app instalada con `IAN_ACTUALIZAR_DESDE=http://127.0.0.1:<puerto>` (solo acepta 127.0.0.1; espera 5 s en vez de 3 min).
+
 El enlace de descarga fijo es `https://github.com/vangoghdata/ia-nativa-impresion/releases/latest/download/IA-Nativa-Impresion-Setup.exe`.
 
-Registros en el equipo del cliente: `%APPDATA%\IA Nativa Impresion\logs\main.log`.
+Registros en el equipo del cliente: `%APPDATA%\ia-nativa-impresion\logs\main.log`.

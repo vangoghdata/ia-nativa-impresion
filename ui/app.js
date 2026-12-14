@@ -146,7 +146,8 @@ function pintarUpdate(u) {
   const bar = $('updateBar'), btn = $('btnInstall');
   let texto = '';
   if (u.state === 'available' || u.state === 'downloading') texto = `Descargando la versión nueva${u.percent != null ? ` (${u.percent} %)` : ''}…`;
-  if (u.state === 'ready') texto = `La versión ${u.version || 'nueva'} está lista.`;
+  if (u.state === 'ready') texto = `La versión ${u.version || 'nueva'} se instala sola en un momento sin pedidos.`;
+  if (u.state === 'instalada') { texto = `Se instaló la versión ${u.version}.`; clearTimeout(pintarUpdate.t); pintarUpdate.t = setTimeout(() => bar.classList.add('hide'), 8000); }
   if (u.state === 'none' && u.manual) texto = 'Tienes la última versión.';
   if (u.state === 'error' && u.manual) texto = 'No se pudo buscar la versión nueva. Intenta más tarde.';
   if (u.state === 'checking' && u.manual) texto = 'Buscando la versión nueva…';
@@ -167,11 +168,11 @@ function pintarSinInternet(s) {
 
   const avisos = [];
   if (s.online === false) {
-    avisos.push(`<div class="aviso ambar"><span>⚠</span><div><strong>Sin internet desde las ${hora(s.desde)}</strong>Sigue tomando pedidos aquí: se imprimen ya y se envían al panel cuando vuelva la conexión.${s.copia ? ` Menú guardado ${haceCuanto(s.copia.generado)}.` : ''}</div></div>`);
+    avisos.push(`<div class="aviso ambar"><img src="nativo/cara.webp" alt="" /><div><strong>Sin internet desde las ${hora(s.desde)}</strong>Sigue tomando pedidos aquí: se imprimen ya y se envían al panel cuando vuelva la conexión.${s.copia ? ` Menú guardado ${haceCuanto(s.copia.generado)}.` : ''}</div></div>`);
   } else if (s.ultimoEnvio) {
     const u = s.ultimoEnvio;
     const f = u.facturas ? ` y ${u.facturas} ${u.facturas === 1 ? 'factura electrónica' : 'facturas electrónicas'} a la DIAN` : '';
-    avisos.push(`<div class="aviso verde"><span>✓</span><div><strong>Volvió el internet a las ${hora(u.en)}</strong>Se ${u.enviados === 1 ? 'envió 1 pedido' : `enviaron ${u.enviados} pedidos`} al panel${f}. Desde ahora los pedidos se toman en el panel.</div></div>`);
+    avisos.push(`<div class="aviso verde"><img src="nativo/trofeo.webp" alt="" /><div><strong>Volvió el internet a las ${hora(u.en)}</strong>Se ${u.enviados === 1 ? 'envió 1 pedido' : `enviaron ${u.enviados} pedidos`} al panel${f}. Desde ahora los pedidos se toman en el panel.</div></div>`);
   }
   const rechazados = s.pedidos.filter((p) => p.estado === 'rechazado').length;
   if (rechazados) avisos.push(`<div class="aviso rojo"><span>!</span><div><strong>${rechazados === 1 ? 'Un pedido no se pudo enviar' : `${rechazados} pedidos no se pudieron enviar`}.</strong>Míralos en Pedidos sin enviar y pásalos al panel a mano.</div></div>`);
@@ -424,6 +425,9 @@ $('opAgregar').addEventListener('click', () => {
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && abierto) cerrarOpciones(); });
 
 // ---------------------------------------------------------------- arranque
+// Nativo se mueve solo si la persona no pidió menos movimiento en Windows.
+if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) document.querySelectorAll('video').forEach((v) => { v.removeAttribute('autoplay'); v.pause(); });
+
 window.api.onStatus((s) => { const antes = status.restauranteId; pintarStatus(s); if (s.loggedIn && s.restauranteId !== antes) { copia = null; cargarNegocios(); } });
 window.api.onUpdate(pintarUpdate);
 window.api.onRecientes(pintarRecientes);

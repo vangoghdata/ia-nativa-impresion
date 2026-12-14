@@ -4,23 +4,24 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
-<title>IA Nativa Impresión</title>
+<title>IA Nativa</title>
 <link rel="stylesheet" href="estilos.css" />
 </head>
 <body>
   <header class="cab">
-    <div class="logo"><i></i> IA Nativa Impresión</div>
+    <div class="logo"><img src="nativo/logo-32.png" alt="" width="30" height="30" /> IA Nativa</div>
     <div class="cab-der">
       <span class="negocio hide" id="negocio"><b id="negocioInicial">·</b><span id="negocioNombre"></span></span>
       <span class="estado hide" id="estado"></span>
     </div>
   </header>
 
-  <div class="barra-update hide" id="updateBar"><span id="updateText"></span><button class="btn peq pri hide" id="btnInstall">Reiniciar e instalar</button></div>
+  <div class="barra-update hide" id="updateBar"><span id="updateText"></span><button class="btn peq pri hide" id="btnInstall">Instalar ahora</button></div>
 
   <!-- Sin sesión -->
   <main class="centro hide" id="vLogin">
     <div class="card login">
+      <video class="nativo-login" src="nativo/saludo.mp4" poster="nativo/saludo.webp" autoplay muted loop playsinline aria-hidden="true"></video>
       <h1 class="titulo">Entra con tu cuenta</h1>
       <p class="sub">La misma cuenta de Google con la que entras al panel.</p>
       <button class="btn grande google" id="btnLogin"><span class="g">G</span> Continuar con Google</button>
@@ -61,10 +62,13 @@
         </div>
       </div>
       <div class="card fila-card">
-        <div>
-          <h3 class="sin-margen">Para cuando no haya internet</h3>
-          <div class="muted" id="copiaInfo">Se guarda una copia del menú para seguir tomando pedidos.</div>
-          <div class="muted">Si se va el internet, aquí se abre un POS para seguir tomando pedidos.</div>
+        <div class="con-nativo">
+          <img class="nativo-mini" src="nativo/leyendo.webp" alt="" />
+          <div>
+            <h3 class="sin-margen">Para cuando no haya internet</h3>
+            <div class="muted" id="copiaInfo">Se guarda una copia del menú para seguir tomando pedidos.</div>
+            <div class="muted">Si se va el internet, aquí se abre un POS para seguir tomando pedidos.</div>
+          </div>
         </div>
         <div class="botones sin-margen"><button class="btn" id="btnIrPos" disabled title="Solo se usa sin internet">Tomar pedido sin internet</button><button class="btn pri" id="btnPanel">Abrir el panel</button></div>
       </div>
@@ -76,11 +80,13 @@
     <!-- Tomar pedido sin internet -->
     <section id="tPos" class="tab hide">
       <div class="vacio hide" id="posConInternet">
+        <video class="nativo-vacio" src="nativo/atendiendo.mp4" poster="nativo/atendiendo.webp" autoplay muted loop playsinline aria-hidden="true"></video>
         <h3>Con internet, los pedidos se toman en el panel</h3>
         <p class="muted">Esta pantalla se abre sola si se va el internet.</p>
         <button class="btn pri" id="btnPanel2">Abrir el panel</button>
       </div>
       <div class="vacio hide" id="posSinCopia">
+        <video class="nativo-vacio" src="nativo/leyendo.mp4" poster="nativo/leyendo.webp" autoplay muted loop playsinline aria-hidden="true"></video>
         <h3>Este PC aún no tiene la copia del menú</h3>
         <p class="muted">Se guarda sola la próxima vez que haya internet. Mientras tanto, toma los pedidos a mano.</p>
       </div>
@@ -125,7 +131,7 @@
 
     <!-- Pedidos sin enviar -->
     <section id="tCola" class="tab hide">
-      <div class="vacio hide" id="colaVacia"><h3>No hay pedidos sin enviar</h3><p class="muted">Aquí aparecen los pedidos tomados sin internet hasta que llegan al panel.</p></div>
+      <div class="vacio hide" id="colaVacia"><video class="nativo-vacio" src="nativo/jugando.mp4" poster="nativo/jugando.webp" autoplay muted loop playsinline aria-hidden="true"></video><h3>No hay pedidos sin enviar</h3><p class="muted">Aquí aparecen los pedidos tomados sin internet hasta que llegan al panel.</p></div>
       <div class="card hide" id="colaCard">
         <table>
           <thead><tr><th>Sin internet</th><th>En el panel</th><th>Hora</th><th>Entrega</th><th>Total</th><th>Factura</th><th>Estado</th><th></th></tr></thead>
