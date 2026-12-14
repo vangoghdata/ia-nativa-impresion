@@ -522,11 +522,49 @@
     return { ...base, valor: consumo + servicio + domicilio, pedido: lineas.join('\n') };
   }
 
+  // ---------- pintor ESC/POS ----------
+  // Los renglones ya vienen cortados y alineados por lineasDe: aqui solo se
+  // traducen a comandos de la impresora. Devuelve los bytes como numeros
+  // (el PC los pasa a Buffer; Android los manda por Bluetooth).
+  //  logo: los bytes del logo ya en ESC/POS, o null
+  function escpos(renglones, cols, logo) {
+    const ESC = 0x1B, GS = 0x1D;
+    const out = [];
+    const cmd = (a) => { for (let i = 0; i < a.length; i++) out.push(a[i]); };
+    const crudo = (s) => { const t = limpia(s); for (let i = 0; i < t.length; i++) out.push(t.charCodeAt(i)); };
+    const nl = (n = 1) => { for (let i = 0; i < n; i++) out.push(0x0A); };
+    const aplicar = (s) => {
+      cmd([GS, 0x21, s.size >= 2 ? 0x11 : s.size === 1 ? 0x01 : 0x00]); // tamano
+      cmd([ESC, 0x45, s.bold ? 1 : 0]);                                  // negrita
+      cmd([ESC, 0x2D, s.underline ? 1 : 0]);                             // subrayado
+    };
+    const reset = () => { cmd([GS, 0x21, 0x00]); cmd([ESC, 0x45, 0]); cmd([ESC, 0x2D, 0]); cmd([ESC, 0x61, 0]); };
+
+    cmd([ESC, 0x40]); // init
+    for (const r of renglones) {
+      if (r.k === 'logo') {
+        if (!logo || !logo.length) continue;   // sin logo descargado, no deja hueco
+        cmd([ESC, 0x61, 0x01]);
+        cmd(logo);
+        cmd([ESC, 0x61, 0x00]);
+        nl();
+        continue;
+      }
+      if (r.k === 'blanco') { nl(); continue; }
+      aplicar(r);
+      for (const l of lineasDe(r, cols)) { crudo(l); nl(); }
+      reset();
+    }
+    nl(4);
+    cmd([GS, 0x56, 0x01]); // corte
+    return out;
+  }
+
   const api = {
     VERSION, TIPOS, CUERPO, ESTILOS_FABRICA,
     porDefecto, normalizar, bloqueNuevo,
     armar, lineasDe, paginaHTML, estilosPapel, colsPorAncho,
-    tipoDe, esCuenta, esNotaUtil, fmtPesos, fechaLarga, horaCorta, limpia, muestra,
+    tipoDe, esCuenta, esNotaUtil, fmtPesos, fechaLarga, horaCorta, limpia, muestra, escpos,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

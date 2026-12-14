@@ -8,8 +8,10 @@
 //   - Sin internet: deja tomar pedidos con la copia guardada, los guarda
 //     en la cola y los imprime de una.
 // =====================================================================
-const P = require('./pedido');
-const { diaColombia } = require('./guardado');
+// Se usa en el PC (Node) y en la app de Android (dentro de su ventana): todo dentro de una funcion.
+(function () {
+const P = typeof module !== 'undefined' && module.exports ? require('./pedido') : window.PedidoSinInternet;
+const { diaColombia } = P;
 
 const CADA = 15000;
 const COPIA_CADA = 5 * 60 * 1000;
@@ -393,4 +395,6 @@ function crearControl({ guardado, panelUrl, supabaseUrl, supabaseKey, supabase, 
   };
 }
 
-module.exports = { crearControl };
+if (typeof module !== 'undefined' && module.exports) module.exports = { crearControl };
+else window.ControlSinInternet = { crearControl };
+})();

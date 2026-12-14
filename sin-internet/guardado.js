@@ -49,9 +49,6 @@ function crear(carpeta) {
   };
 }
 
-/** "2026-12-13" en Colombia: el contador de los pedidos sin internet empieza cada dia. */
-function diaColombia(fecha) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(fecha || Date.now()));
-}
+const { diaColombia } = require('./pedido');
 
 module.exports = { crear, diaColombia, DIAS_ENVIADOS };

@@ -564,41 +564,9 @@ async function numeroDelDia(p) {
 }
 
 // ---------- pintor ESC/POS ----------
-// Los renglones ya vienen cortados y alineados por Plantilla.lineasDe: aqui
-// solo se traducen a comandos de la impresora. Nada de decidir formato.
-const ESC = 0x1B, GS = 0x1D;
-
+// El mismo de Android: vive en plantilla.js.
 function ticketRaw(renglones) {
-  const cols = colsPorAncho();
-  const partes = [];
-  const cmd = (a) => partes.push(Buffer.from(a));
-  const crudo = (s) => partes.push(Buffer.from(Plantilla.limpia(s), 'ascii'));
-  const nl = (n = 1) => partes.push(Buffer.from('\n'.repeat(n)));
-  const aplicar = (s) => {
-    cmd([GS, 0x21, s.size >= 2 ? 0x11 : s.size === 1 ? 0x01 : 0x00]); // tamano
-    cmd([ESC, 0x45, s.bold ? 1 : 0]);                                  // negrita
-    cmd([ESC, 0x2D, s.underline ? 1 : 0]);                             // subrayado
-  };
-  const reset = () => { cmd([GS, 0x21, 0x00]); cmd([ESC, 0x45, 0]); cmd([ESC, 0x2D, 0]); cmd([ESC, 0x61, 0]); };
-
-  cmd([ESC, 0x40]); // init
-  for (const r of renglones) {
-    if (r.k === 'logo') {
-      if (!logoBuf) continue;          // sin logo descargado, no deja hueco
-      cmd([ESC, 0x61, 0x01]);
-      partes.push(logoBuf);
-      cmd([ESC, 0x61, 0x00]);
-      nl();
-      continue;
-    }
-    if (r.k === 'blanco') { nl(); continue; }
-    aplicar(r);
-    for (const l of Plantilla.lineasDe(r, cols)) { crudo(l); nl(); }
-    reset();
-  }
-  nl(4);
-  cmd([GS, 0x56, 0x01]); // corte
-  return Buffer.concat(partes);
+  return Buffer.from(Plantilla.escpos(renglones, colsPorAncho(), logoBuf));
 }
 
 // ---------- modo DOCUMENTO (driver de Windows / PDF) ----------

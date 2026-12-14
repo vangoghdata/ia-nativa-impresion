@@ -252,8 +252,13 @@ function cuentaParaImprimir(mesa, texto, total, { cuando = new Date().toISOStrin
   };
 }
 
+/** "2026-12-13" en Colombia: el contador de los pedidos sin internet empieza cada dia. */
+function diaColombia(fecha) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(fecha || Date.now()));
+}
+
 // La misma cuenta en la ventana (total del carrito) y en el proceso principal (lo que se guarda e imprime).
-const Pedido = { gruposDe, problemaOpciones, precioUnidad, costoEntrega, totales, payload, comanda, encabezado, paraImprimir, horaComanda, pesos, servicioDe, productosDeMesa, cuentaMesa, cuentaParaImprimir };
+const Pedido = { gruposDe, problemaOpciones, precioUnidad, costoEntrega, totales, payload, comanda, encabezado, paraImprimir, horaComanda, pesos, servicioDe, productosDeMesa, cuentaMesa, cuentaParaImprimir, diaColombia };
 if (typeof module !== 'undefined' && module.exports) module.exports = Pedido;
 else window.PedidoSinInternet = Pedido;
 })();
