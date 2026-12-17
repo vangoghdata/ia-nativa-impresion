@@ -51,6 +51,9 @@ function pintarStatus(s) {
   $('tgImprimir').setAttribute('aria-checked', String(!!s.imprimirAqui));
   $('tgFraccionar').classList.toggle('off', !s.fraccionar);
   $('tgFraccionar').setAttribute('aria-checked', String(!!s.fraccionar));
+  // Si el panel lo decide (Ajustes > Diseno de los tickets), aqui solo se muestra.
+  $('tgFraccionar').disabled = !!s.fraccionarDelPanel;
+  $('tgFraccionar').title = s.fraccionarDelPanel ? 'Se cambia en el panel, en el diseño de los tickets' : '';
   if (s.anchoMM) $('selAncho').value = String(s.anchoMM);
   if (s.modo) $('selModo').value = s.modo;
   if (s.printerName && $('selPrinter').value !== s.printerName) cargarImpresoras();

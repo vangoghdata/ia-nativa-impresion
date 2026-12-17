@@ -41,7 +41,15 @@
     texto:       { nombre: 'Texto libre', unico: false },
     linea:       { nombre: 'Línea', unico: false },
     espacio:     { nombre: 'Espacio', unico: false, estilo: false },
+    qr:          { nombre: 'Código QR', unico: false, estilo: false, ayuda: 'Un enlace: tu Instagram, el menú o dónde dejar una reseña' },
   };
+
+  // Opciones del papel entero. Los valores por defecto son los de siempre.
+  const OPCIONES_FABRICA = { lineasFinal: 4, copias: 1 };
+  function opcionesDe(o) {
+    const n = (v, min, max, def) => { const x = Math.round(Number(v)); return Number.isFinite(x) ? Math.min(max, Math.max(min, x)) : def; };
+    return { lineasFinal: n(o && o.lineasFinal, 0, 10, 4), copias: n(o && o.copias, 1, 3, 1) };
+  }
 
   const CUERPO = {
     productos:     'Productos',
@@ -58,6 +66,7 @@
     size: TAMANOS.includes(Number(e && e.size)) ? Number(e.size) : 0,
     bold: !!(e && e.bold),
     underline: !!(e && e.underline),
+    mayus: !!(e && e.mayus),
     ...(sobre || {}),
   });
   let semilla = 0;
@@ -121,6 +130,7 @@
         modificadores: estiloDe(est.modificadores),
         estacion: estiloDe(est.estacion),
       },
+      opciones: { ...OPCIONES_FABRICA },
     };
   }
 
@@ -150,6 +160,7 @@
         rotulo: crudo.rotulo !== false,
       };
       if (crudo.tipo === 'texto') bl.texto = String(crudo.texto || '').slice(0, 200);
+      if (crudo.tipo === 'qr') bl.texto = String(crudo.texto || '').trim().slice(0, 300);
       if (crudo.tipo === 'linea') bl.caracter = crudo.caracter === '=' ? '=' : '-';
       bloques.push(bl);
     }
@@ -159,7 +170,7 @@
 
     const cuerpo = {};
     for (const k of Object.keys(CUERPO)) cuerpo[k] = estiloDe((pl.cuerpo || {})[k] || base.cuerpo[k]);
-    return { version: VERSION, bloques, cuerpo };
+    return { version: VERSION, bloques, cuerpo, opciones: opcionesDe(pl.opciones) };
   }
 
   function bloqueNuevo(tipo) {
@@ -167,6 +178,7 @@
     const bl = { id: idNuevo(tipo), tipo, visible: true, size: 0, bold: false, underline: false, align: 'izq', rotulo: true };
     if (tipo === 'texto') { bl.texto = ''; bl.align = 'centro'; }
     if (tipo === 'linea') bl.caracter = '-';
+    if (tipo === 'qr') { bl.texto = ''; bl.align = 'centro'; bl.size = 1; }
     return bl;
   }
 
@@ -249,7 +261,7 @@
     const out = [];
     // b = id del bloque: la vista previa lo usa para resaltar y para abrir
     // el bloque al tocar su renglon. La impresora lo ignora.
-    const txt = (t, bl, extra) => { if (t != null && String(t).trim() !== '') out.push({ k: 'txt', b: bl.id, t: String(t), size: bl.size, bold: bl.bold, underline: bl.underline, align: bl.align, ...(extra || {}) }); };
+    const txt = (t, bl, extra) => { if (t != null && String(t).trim() !== '') out.push({ k: 'txt', b: bl.id, t: String(t), size: bl.size, bold: bl.bold, underline: bl.underline, mayus: !!bl.mayus, align: bl.align, ...(extra || {}) }); };
     const conRotulo = (bl, rot, valor) => (bl.rotulo ? rot : '') + valor;
     const aviso = !!p._aviso;
 
@@ -289,9 +301,11 @@
           break;
         }
         case 'productos': cuerpo(p, bl, pl.cuerpo, c, out); break;
+        case 'qr': if (bl.texto) out.push({ k: 'qr', b: bl.id, t: bl.texto, size: bl.size, align: bl.align }); break;
         default: break;
       }
     }
+    out.push({ k: 'fin', lineas: opcionesDe(pl.opciones).lineasFinal });
     return out;
   }
 
@@ -299,9 +313,9 @@
     const texto = String(p.pedido || '').replace(/\r/g, '');
     const conEstaciones = /^\s*={3,}\s*$/m.test(texto);
     if (bl.rotulo && !conEstaciones && !p._aviso) {
-      out.push({ k: 'txt', b: bl.id, t: p._adicion ? 'AGREGAR:' : 'Producto(s):', size: bl.size, bold: bl.bold, underline: bl.underline, align: bl.align });
+      out.push({ k: 'txt', b: bl.id, t: p._adicion ? 'AGREGAR:' : 'Producto(s):', size: bl.size, bold: bl.bold, underline: bl.underline, mayus: !!bl.mayus, align: bl.align });
     }
-    const st = (k, extra) => ({ b: bl.id, size: est[k].size, bold: est[k].bold, underline: est[k].underline, align: 'izq', ...(extra || {}) });
+    const st = (k, extra) => ({ b: bl.id, size: est[k].size, bold: est[k].bold, underline: est[k].underline, mayus: !!est[k].mayus, align: 'izq', ...(extra || {}) });
 
     const lineas = texto.split('\n');
     const esIgual = (l) => /^\s*={3,}\s*$/.test(l);
@@ -402,7 +416,8 @@
   function lineasDe(r, cols) {
     const w = anchoDe(r.size, cols);
     if (r.k === 'regla') return [r.ch.repeat(w)];
-    const t = limpia(r.t || '');
+    if (r.k === 'qr' || r.k === 'fin') return [];
+    const t = limpia(r.mayus ? String(r.t || '').toUpperCase() : (r.t || ''));
     if (r.der != null) {
       const d = limpia(r.der);
       if (t.trimEnd().length + 1 + d.length <= w) {
@@ -441,6 +456,13 @@
         continue;
       }
       if (r.k === 'blanco') { html += `<div class="l"${db}>&nbsp;</div>`; continue; }
+      if (r.k === 'fin') continue;
+      if (r.k === 'qr') {
+        const lado = [72, 104, 136][r.size || 0] || 104;
+        const qr = o.qrSvg ? o.qrSvg(r.t, lado) : `<div class="qr-caja" style="width:${lado}px;height:${lado}px">QR</div>`;
+        html += `<div class="qr ${r.align || 'centro'}"${db}>${qr}<div class="qr-txt">${escHtml(limpia(r.t))}</div></div>`;
+        continue;
+      }
       const cls = `l s${r.size || 0}${r.bold ? ' b' : ''}${r.underline ? ' u' : ''}`;
       for (const l of lineasDe(r, cols)) html += `<div class="${cls}"${db}><span>${escHtml(l) || '&nbsp;'}</span></div>`;
     }
@@ -461,7 +483,11 @@
       .u > span { text-decoration:underline; }
       .logo { text-align:center; margin:2px 0 6px; }
       .logo img { max-width:100%; filter:grayscale(1) contrast(1.4); }
-      .logo.sin { color:#9ca3af; font-size:${fs}px; padding:10px 0; border:1px dashed #d1d5db; }`;
+      .logo.sin { color:#9ca3af; font-size:${fs}px; padding:10px 0; border:1px dashed #d1d5db; }
+      .qr { margin:4px 0; display:flex; flex-direction:column; align-items:center; }
+      .qr.izq { align-items:flex-start; } .qr.der { align-items:flex-end; }
+      .qr-caja { display:flex; align-items:center; justify-content:center; border:3px double #000; font-weight:700; }
+      .qr-txt { font-size:${Math.round(fs * 0.75)}px; color:#555; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }`;
   }
 
   // ---------- muestras para la vista previa y la prueba ----------
@@ -540,8 +566,24 @@
     };
     const reset = () => { cmd([GS, 0x21, 0x00]); cmd([ESC, 0x45, 0]); cmd([ESC, 0x2D, 0]); cmd([ESC, 0x61, 0]); };
 
+    const qr = (r) => {
+      const datos = []; const t = limpia(r.t); for (let i = 0; i < t.length; i++) datos.push(t.charCodeAt(i));
+      const n = datos.length + 3;
+      cmd([ESC, 0x61, r.align === 'izq' ? 0 : r.align === 'der' ? 2 : 1]);
+      cmd([GS, 0x28, 0x6B, 4, 0, 0x31, 0x41, 0x32, 0x00]);                     // modelo 2
+      cmd([GS, 0x28, 0x6B, 3, 0, 0x31, 0x43, [4, 6, 8][r.size || 0] || 6]);    // tamaño del punto
+      cmd([GS, 0x28, 0x6B, 3, 0, 0x31, 0x45, 0x31]);                           // corrección M
+      cmd([GS, 0x28, 0x6B, n & 0xFF, (n >> 8) & 0xFF, 0x31, 0x50, 0x30]); cmd(datos);
+      cmd([GS, 0x28, 0x6B, 3, 0, 0x31, 0x51, 0x30]);                           // imprimir
+      cmd([ESC, 0x61, 0x00]);
+      nl();
+    };
+    let final = 4;
+
     cmd([ESC, 0x40]); // init
     for (const r of renglones) {
+      if (r.k === 'fin') { final = Math.max(0, Math.min(10, Number(r.lineas) || 0)); continue; }
+      if (r.k === 'qr') { if (r.t) qr(r); continue; }
       if (r.k === 'logo') {
         if (!logo || !logo.length) continue;   // sin logo descargado, no deja hueco
         cmd([ESC, 0x61, 0x01]);
@@ -555,14 +597,14 @@
       for (const l of lineasDe(r, cols)) { crudo(l); nl(); }
       reset();
     }
-    nl(4);
+    nl(final);
     cmd([GS, 0x56, 0x01]); // corte
     return out;
   }
 
   const api = {
-    VERSION, TIPOS, CUERPO, ESTILOS_FABRICA,
-    porDefecto, normalizar, bloqueNuevo,
+    VERSION, TIPOS, CUERPO, ESTILOS_FABRICA, OPCIONES_FABRICA,
+    porDefecto, normalizar, bloqueNuevo, opcionesDe,
     armar, lineasDe, paginaHTML, estilosPapel, colsPorAncho,
     tipoDe, esCuenta, esNotaUtil, fmtPesos, fechaLarga, horaCorta, limpia, muestra, escpos,
   };

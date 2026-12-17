@@ -109,6 +109,7 @@ function loadConfig() {
   previo = { estilos: c.estilos, logoActivo: c.logoActivo, logoCocina: c.logoCocina, precioCocina: c.precioCocina };
   plantillasPorRest = c.plantillas || {};
   ANCHO = colsPorAncho();
+  cargarDisenoDelDisco();
 }
 function saveConfig() {
   const c = readJson(CONFIG_FILE);
@@ -121,10 +122,11 @@ function saveConfig() {
 // ---------- plantillas ----------
 const claveRest = () => String(restauranteId || 'general');
 
-/** Diseno vigente de un papel. La primera vez se arma con lo de antes. */
+/** Diseno vigente de un papel: el del panel si ya se bajo; si no, el de este equipo (la primera vez, con lo de antes). */
 function plantillaDe(tipo) {
   const k = claveRest();
   const t = tipo === 'cuenta' ? 'cuenta' : 'comanda';
+  if (disenoPanel && disenoPanel[t]) return disenoPanel[t];
   const guardadas = plantillasPorRest[k] || {};
   if (!guardadas[t]) {
     plantillasPorRest[k] = { ...guardadas, [t]: Plantilla.porDefecto(t, previo) };
@@ -141,6 +143,92 @@ function guardarPlantilla(tipo, pl) {
   saveConfig();
   return limpia;
 }
+
+// ---------- diseno del panel (sql/85 del panel) ----------
+// Desde la 1.3 el diseno de los tickets vive en el panel (Ajustes > Diseno de los tickets) y lo cambian el dueno y
+// la IA. Aqui se baja cada minuto y antes de imprimir si tiene mas de 30 s, y se guarda en el disco para seguir
+// imprimiendo igual sin internet. La primera vez, si el negocio no tiene diseno en el panel, se sube el de este
+// equipo: asi nadie pierde el que ya tenia.
+let disenoPanel = null;      // { comanda, cuenta, logo_escala, partir_por_estacion }
+let disenoLeido = 0;
+let bajandoDiseno = null;
+
+function cargarDisenoDelDisco() {
+  const d = (readJson(CONFIG_FILE).disenoPanel || {})[claveRest()];
+  disenoPanel = d ? { ...d, comanda: Plantilla.normalizar(d.comanda, 'comanda'), cuenta: Plantilla.normalizar(d.cuenta, 'cuenta') } : null;
+  if (disenoPanel && disenoPanel.logo_escala) logoEscala = disenoPanel.logo_escala;
+}
+
+function guardarDisenoEnDisco() {
+  const c = readJson(CONFIG_FILE);
+  c.disenoPanel = { ...(c.disenoPanel || {}), [claveRest()]: disenoPanel };
+  writeJson(CONFIG_FILE, c);
+}
+
+// Sin ids (las lineas y espacios tienen uno al azar), para comparar dos disenos.
+const sinIds = (pl) => JSON.stringify((pl.bloques || []).map(({ id, ...b }) => b)) + JSON.stringify(pl.cuerpo || {});
+
+/** Lo que este equipo tiene distinto al de fabrica, para subirlo una vez al panel. */
+function disenoPropio() {
+  const guardadas = plantillasPorRest[claveRest()] || {};
+  const papel = (t) => {
+    if (!guardadas[t]) return null;
+    const pl = Plantilla.normalizar(guardadas[t], t);
+    return sinIds(pl) === sinIds(Plantilla.normalizar(Plantilla.porDefecto(t), t)) ? null : pl;
+  };
+  const comanda = papel('comanda'), cuenta = papel('cuenta');
+  const escala = Math.abs((Number(logoEscala) || 0.6) - 0.6) > 0.001 ? logoEscala : null;
+  return comanda || cuenta || escala ? { comanda, cuenta, logo_escala: escala } : null;
+}
+
+async function tokenSesion() {
+  try { const { data } = await supabase.auth.getSession(); return data && data.session ? data.session.access_token : null; } catch { return null; }
+}
+
+async function alPanel(ruta, opciones, espera) {
+  const ctl = new AbortController();
+  const reloj = setTimeout(() => ctl.abort(), espera || 4000);
+  try { return await fetch(PANEL_URL + ruta, { ...opciones, signal: ctl.signal }); } finally { clearTimeout(reloj); }
+}
+
+function bajarDiseno(espera) {
+  if (bajandoDiseno) return bajandoDiseno;
+  bajandoDiseno = (async () => {
+    if (!restauranteId || SIMULAR_SIN_INTERNET) return;
+    const tk = await tokenSesion();
+    if (!tk) return;
+    const auth = { Authorization: 'Bearer ' + tk };
+    const r = await alPanel('/api/impresion/diseno?restaurante_id=' + restauranteId, { headers: auth, cache: 'no-store' }, espera);
+    if (!r.ok) return;
+    let d = await r.json();
+    // Lo de este equipo se sube solo a lo que nadie ha tocado en el panel.
+    const propio = disenoPropio();
+    const fabrica = d.de_fabrica || { comanda: d.guardado === false, cuenta: d.guardado === false };
+    const falta = propio && ((propio.comanda && fabrica.comanda) || (propio.cuenta && fabrica.cuenta) || (propio.logo_escala && d.guardado === false));
+    if (falta) {
+      const s = await alPanel('/api/impresion/diseno/importar', {
+        method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ restaurante_id: restauranteId, ...propio }),
+      }, 8000);
+      if (s.ok) { d = await s.json(); console.log('[diseno] se subio el diseno de este equipo al panel'); }
+    }
+    const antes = disenoPanel ? disenoPanel.logo_escala : null;
+    disenoPanel = {
+      comanda: Plantilla.normalizar(d.comanda, 'comanda'),
+      cuenta: Plantilla.normalizar(d.cuenta, 'cuenta'),
+      logo_escala: Number(d.logo_escala) || 0.6,
+      partir_por_estacion: typeof d.partir_por_estacion === 'boolean' ? d.partir_por_estacion : null,
+    };
+    disenoLeido = Date.now();
+    guardarDisenoEnDisco();
+    if (antes !== disenoPanel.logo_escala || !logoBuf) { logoEscala = disenoPanel.logo_escala; saveConfig(); logoClave = null; await prepararLogo(logoUrl); }
+    sendStatus();
+  })().catch((e) => console.error('[diseno]', e.message)).finally(() => { bajandoDiseno = null; });
+  return bajandoDiseno;
+}
+
+/** Un papel por estacion: lo que diga el panel o, si alla dice "cada equipo", el interruptor de aqui. */
+const partirPorEstacion = () => (disenoPanel && typeof disenoPanel.partir_por_estacion === 'boolean' ? disenoPanel.partir_por_estacion : fraccionar);
 
 // El logo se descarga solo si algun papel lo usa.
 function logoNecesario() {
@@ -498,7 +586,7 @@ async function getRecientes() {
 // El resumen de la BD separa las estaciones con una linea de tijera. Como la
 // impresora corta al final de CADA trabajo, mandamos un trabajo por estacion:
 // asi el corte cae solo donde debe y la cocina recibe su parte ya separada.
-function partirPorEstacion(texto) {
+function partirTexto(texto) {
   const lineas = String(texto || '').replace(/\r/g, '').split('\n');
   const bloques = [];
   let actual = [];
@@ -514,6 +602,8 @@ const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function imprimirPedido(pedido) {
   marcarActividad();
+  // Un cambio recien hecho en el panel sale en este ticket; si el panel no contesta rapido, va el que ya hay.
+  if (Date.now() - disenoLeido > 30000) await bajarDiseno(2500);
   const nd = pedido._numeroDia != null ? pedido._numeroDia : await numeroDelDia(pedido);
   // Que papel es (comanda o cuenta) lo dice el propio texto; la plantilla
   // de ese papel decide que sale y en que orden.
@@ -521,12 +611,14 @@ async function imprimirPedido(pedido) {
   const pl = plantillaDe(tipo);
   const ctx = (extra) => ({ tipo, restauranteNombre, numeroDia: nd, extra });
 
-  const bloques = fraccionar ? partirPorEstacion(pedido.pedido) : [];
+  const bloques = partirPorEstacion() ? partirTexto(pedido.pedido) : [];
   const varias = bloques.length > 1;
   const partes = varias ? bloques : [pedido.pedido];
   const esPDF = /pdf/i.test(printerName || '');
 
-  for (let i = 0; i < partes.length; i++) {
+  const copias = (pl.opciones && pl.opciones.copias) || 1;
+  for (let n = 0; n < copias * partes.length; n++) {
+    const i = n % partes.length;
     const extra = varias ? { parte: i + 1, total: partes.length } : null;
     const renglones = Plantilla.armar({ ...pedido, pedido: partes[i] }, pl, ctx(extra));
     if (modo === 'documento') {
@@ -534,7 +626,7 @@ async function imprimirPedido(pedido) {
     } else {
       printRaw(printerName, ticketRaw(renglones));
     }
-    if (i < partes.length - 1) await pausa(400); // aire entre cortes
+    if (n < copias * partes.length - 1) await pausa(400); // aire entre cortes
   }
 }
 
@@ -683,7 +775,7 @@ async function sendStatus() {
   try { const { data } = await supabase.auth.getSession(); email = data && data.session && data.session.user ? data.session.user.email : null; } catch {}
   win.webContents.send('status', {
     loggedIn: !!email, email, restauranteId, restauranteNombre, printerName, imprimirAqui,
-    anchoMM, modo, fraccionar, logoEscala,
+    anchoMM, modo, fraccionar: partirPorEstacion(), fraccionarDelPanel: !!(disenoPanel && typeof disenoPanel.partir_por_estacion === 'boolean'), logoEscala,
     logoActivo: logoNecesario(), logoListo: !!logoBuf, logoUrl,
     running: !!realtimeChannel, version: app.getVersion(),
   });
@@ -702,6 +794,7 @@ ipcMain.handle('getRestaurantes', async () => getRestaurantes());
 ipcMain.handle('getPrinters', async () => getPrinters());
 ipcMain.handle('selectRestaurante', async (_e, r) => {
   restauranteId = r.id; restauranteNombre = r.nombre; saveConfig();
+  cargarDisenoDelDisco(); disenoLeido = 0; bajarDiseno();
   if (imprimirAqui) iniciarAgente(); else refrescarNombre();
   avisarDiseno();
   if (sinInternet) sinInternet.cambioNegocio();
@@ -722,7 +815,8 @@ ipcMain.handle('setLogo', async (_e, { escala }) => {
 });
 
 // ---------- diseno de la comanda y la cuenta ----------
-ipcMain.handle('abrirDiseno', async () => abrirDiseno());
+// El diseno se hace en el panel desde la 1.3; la ventana vieja queda solo si no hay panel.
+ipcMain.handle('abrirDiseno', async () => shell.openExternal(PANEL_URL + '/panel/impresion'));
 
 ipcMain.handle('getPlantillas', async () => {
   // Sin el agente corriendo nadie ha leido el logo todavia; la vista previa
@@ -830,6 +924,8 @@ if (!gotLock) {
     sendStatus();
     setupUpdater();
     iniciarSinInternet();
+    bajarDiseno();
+    setInterval(() => bajarDiseno(), 60000);
   });
   app.on('window-all-closed', () => {});
 }
