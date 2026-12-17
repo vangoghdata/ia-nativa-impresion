@@ -602,11 +602,44 @@
     return out;
   }
 
+  // ---------- todos los papeles de un pedido ----------
+
+  /** El texto del pedido partido donde la base marca un cambio de estación (una línea con ✂). */
+  function partirPorEstacion(texto) {
+    const bloques = [];
+    let actual = [];
+    for (const l of String(texto || '').replace(/\r/g, '').split('\n')) {
+      if (/\u2702/.test(l)) { bloques.push(actual.join('\n')); actual = []; }
+      else actual.push(l);
+    }
+    bloques.push(actual.join('\n'));
+    return bloques.map((b) => b.trim()).filter(Boolean);
+  }
+
+  /**
+   * Cada papel que sale de un pedido, ya armado (renglones): uno por estación si se parte, y cada uno las veces
+   * que digan las copias. Lo usan el PC, el celular y el panel, para que salgan igual en todos.
+   */
+  function papeles(pedido, pl, ctx, partir) {
+    const bloques = partir ? partirPorEstacion(pedido.pedido) : [];
+    const varias = bloques.length > 1;
+    const partes = varias ? bloques : [pedido.pedido];
+    const copias = (pl.opciones && pl.opciones.copias) || 1;
+    const out = [];
+    for (let n = 0; n < copias * partes.length; n++) {
+      const i = n % partes.length;
+      const extra = varias ? { parte: i + 1, total: partes.length } : null;
+      out.push(armar(Object.assign({}, pedido, { pedido: partes[i] }), pl, Object.assign({}, ctx, { extra })));
+    }
+    return out;
+  }
+
   const api = {
     VERSION, TIPOS, CUERPO, ESTILOS_FABRICA, OPCIONES_FABRICA,
     porDefecto, normalizar, bloqueNuevo, opcionesDe,
     armar, lineasDe, paginaHTML, estilosPapel, colsPorAncho,
     tipoDe, esCuenta, esNotaUtil, fmtPesos, fechaLarga, horaCorta, limpia, muestra, escpos,
+    partirPorEstacion, papeles,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

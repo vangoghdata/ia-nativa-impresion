@@ -586,47 +586,30 @@ async function getRecientes() {
 // El resumen de la BD separa las estaciones con una linea de tijera. Como la
 // impresora corta al final de CADA trabajo, mandamos un trabajo por estacion:
 // asi el corte cae solo donde debe y la cocina recibe su parte ya separada.
-function partirTexto(texto) {
-  const lineas = String(texto || '').replace(/\r/g, '').split('\n');
-  const bloques = [];
-  let actual = [];
-  for (const l of lineas) {
-    if (/\u2702/.test(l)) { bloques.push(actual.join('\n')); actual = []; }
-    else actual.push(l);
-  }
-  bloques.push(actual.join('\n'));
-  return bloques.map((b) => b.trim()).filter(Boolean);
-}
-
 const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function imprimirPedido(pedido) {
   marcarActividad();
-  // Un cambio recien hecho en el panel sale en este ticket; si el panel no contesta rapido, va el que ya hay.
-  if (Date.now() - disenoLeido > 30000) await bajarDiseno(2500);
+  // Imprime al instante con el diseño guardado; si está viejo, se pide el nuevo por detrás para el que sigue.
+  if (Date.now() - disenoLeido > 30000) bajarDiseno().catch(() => {});
   const nd = pedido._numeroDia != null ? pedido._numeroDia : await numeroDelDia(pedido);
   // Que papel es (comanda o cuenta) lo dice el propio texto; la plantilla
   // de ese papel decide que sale y en que orden.
   const tipo = Plantilla.tipoDe(pedido);
   const pl = plantillaDe(tipo);
-  const ctx = (extra) => ({ tipo, restauranteNombre, numeroDia: nd, extra });
-
-  const bloques = partirPorEstacion() ? partirTexto(pedido.pedido) : [];
-  const varias = bloques.length > 1;
-  const partes = varias ? bloques : [pedido.pedido];
   const esPDF = /pdf/i.test(printerName || '');
 
-  const copias = (pl.opciones && pl.opciones.copias) || 1;
-  for (let n = 0; n < copias * partes.length; n++) {
-    const i = n % partes.length;
-    const extra = varias ? { parte: i + 1, total: partes.length } : null;
-    const renglones = Plantilla.armar({ ...pedido, pedido: partes[i] }, pl, ctx(extra));
+  const hojas = Plantilla.papeles(pedido, pl, { tipo, restauranteNombre, numeroDia: nd }, partirPorEstacion());
+  const partes = Plantilla.partirPorEstacion(pedido.pedido).length;
+  for (let n = 0; n < hojas.length; n++) {
+    const renglones = hojas[n];
     if (modo === 'documento') {
-      await renderYSalida(documentoHTML(renglones), esPDF, pedido, varias ? i + 1 : null);
+      const parte = partirPorEstacion() && partes > 1 ? (n % partes) + 1 : null;
+      await renderYSalida(documentoHTML(renglones), esPDF, pedido, parte);
     } else {
       printRaw(printerName, ticketRaw(renglones));
     }
-    if (n < copias * partes.length - 1) await pausa(400); // aire entre cortes
+    if (n < hojas.length - 1) await pausa(400); // aire entre cortes
   }
 }
 
