@@ -262,10 +262,18 @@
     return Number.isFinite(v) && v > 0 ? Math.round(v) : 0;
   }
 
-  // Solo si parece un telefono: "Mostrador" o un id de WhatsApp no lo son.
+  // El telefono del cliente. "Mostrador" o un id de WhatsApp ("CO.2751...")
+  // no lo son. Dos celulares escritos pegados en el POS ("3127340092
+  // 3142381361" queda como 20 digitos) salen separados; cualquier otro
+  // numero raro sale tal cual: mejor raro que perdido.
   function telefonoDe(p) {
-    const n = String(p.numero || '').replace(/[\s-]/g, '');
-    return /^\+?\d{7,15}$/.test(n) ? n : '';
+    const s = String(p.numero || '').trim();
+    if (!s || /^[A-Za-z]{2}\.\d/.test(s)) return '';
+    const n = s.replace(/[\s-]/g, '');
+    if (/^\+?\d{7,15}$/.test(n)) return n;
+    const d = s.replace(/\D/g, '');
+    if (d.length > 15 && d.length % 10 === 0) return d.match(/\d{10}/g).join(' / ');
+    return d.length >= 7 ? s : '';
   }
 
   // Traduce los simbolos del resumen de la base a algo imprimible y dice de

@@ -74,3 +74,14 @@ test('quien ocultó el renglón no lo vuelve a ver, y la cocina sin precios tamp
   sinPrecio.bloques = sinPrecio.bloques.filter((b) => b.tipo !== 'domicilio');
   assert.doesNotMatch(texto(P.papeles(domicilio, P.normalizar(sinPrecio, 'comanda'), ctx, false)), /Valor domicilio/);
 });
+
+// El pedido 39428 de Dela Candela: en el POS escribieron dos celulares y quedaron pegados; el ticket no lo imprimió.
+test('el teléfono sale aunque sean dos celulares pegados; un id de WhatsApp o «Mostrador» no', () => {
+  const pl = P.normalizar(P.porDefecto('comanda'), 'comanda');
+  const tel = (numero) => (texto(P.papeles({ ...domicilio, numero }, pl, ctx, false)).match(/Tel: (.*)/) || [])[1] || '';
+  assert.strictEqual(tel('31273400923142381361'), '3127340092 / 3142381361');
+  assert.strictEqual(tel('573146671822'), '573146671822');
+  assert.strictEqual(tel('314 667 1822 ext 2'), '314 667 1822 ext 2');
+  assert.strictEqual(tel('CO.2751119315273853'), '');
+  assert.strictEqual(tel('Mostrador'), '');
+});
