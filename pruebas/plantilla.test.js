@@ -27,3 +27,13 @@ test('partir por estación con 2 copias saca 4 papeles, cada uno con su parte', 
   assert.doesNotMatch(texto(hojas[0]), /Limonada/);
   assert.match(texto(hojas[1]), /Limonada/);
 });
+
+test('el tamaño va también con ESC ! para las impresoras que no entienden GS !', () => {
+  const pl = P.normalizar(P.porDefecto('comanda'), 'comanda');
+  const b = P.escpos([{ k: 'txt', t: 'GRANDE', size: 2, bold: true, underline: false, align: 'izq' }, { k: 'txt', t: 'medio', size: 1, bold: false, underline: false, align: 'izq' }], 32, null);
+  const tiene = (seq) => b.some((_, i) => seq.every((v, k) => b[i + k] === v));
+  assert.ok(pl.bloques.length > 0);
+  assert.ok(tiene([0x1B, 0x21, 0x38]), 'grande y negrita con ESC !');
+  assert.ok(tiene([0x1D, 0x21, 0x11]), 'grande con GS !');
+  assert.ok(tiene([0x1B, 0x21, 0x10]), 'medio con ESC !');
+});

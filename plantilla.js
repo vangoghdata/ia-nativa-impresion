@@ -560,11 +560,13 @@
     const crudo = (s) => { const t = limpia(s); for (let i = 0; i < t.length; i++) out.push(t.charCodeAt(i)); };
     const nl = (n = 1) => { for (let i = 0; i < n; i++) out.push(0x0A); };
     const aplicar = (s) => {
+      // Tamaño con los dos comandos: muchas impresoras Bluetooth baratas solo entienden ESC ! (el de la app de siempre).
+      cmd([ESC, 0x21, (s.size >= 2 ? 0x30 : s.size === 1 ? 0x10 : 0x00) | (s.bold ? 0x08 : 0) | (s.underline ? 0x80 : 0)]);
       cmd([GS, 0x21, s.size >= 2 ? 0x11 : s.size === 1 ? 0x01 : 0x00]); // tamano
       cmd([ESC, 0x45, s.bold ? 1 : 0]);                                  // negrita
       cmd([ESC, 0x2D, s.underline ? 1 : 0]);                             // subrayado
     };
-    const reset = () => { cmd([GS, 0x21, 0x00]); cmd([ESC, 0x45, 0]); cmd([ESC, 0x2D, 0]); cmd([ESC, 0x61, 0]); };
+    const reset = () => { cmd([ESC, 0x21, 0x00]); cmd([GS, 0x21, 0x00]); cmd([ESC, 0x45, 0]); cmd([ESC, 0x2D, 0]); cmd([ESC, 0x61, 0]); };
 
     const qr = (r) => {
       const datos = []; const t = limpia(r.t); for (let i = 0; i < t.length; i++) datos.push(t.charCodeAt(i));
