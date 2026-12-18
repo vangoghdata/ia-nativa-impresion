@@ -29,6 +29,7 @@
     ubicacion:   { nombre: 'Mesa o dirección', unico: true, rotulo: 'Domicilio: ', ayuda: 'Mesa 5 · Para recoger · Barrio y dirección' },
     cliente:     { nombre: 'Nombre del cliente', unico: true, rotulo: 'Cliente: ' },
     telefono:    { nombre: 'Teléfono del cliente', unico: true, rotulo: 'Tel: ' },
+    domicilio:   { nombre: 'Valor del domicilio', unico: true, rotulo: 'Valor domicilio: ', ayuda: 'Solo en domicilios: lo que cuesta el envío' },
     mesero:      { nombre: 'Quién atendió', unico: true, rotulo: 'Atendió: ' },
     hora:        { nombre: 'Hora', unico: true, rotulo: 'Hora: ' },
     fecha:       { nombre: 'Fecha', unico: true, rotulo: 'Fecha: ' },
@@ -119,6 +120,7 @@
         b('ubicacion'),
         b('cliente'),
         b('telefono'),
+        b('domicilio', { visible: !esCocina || p.precioCocina !== false }),
         b('mesero', { visible: false }),
         { id: idNuevo('linea'), tipo: 'linea', visible: true, caracter: '-', ...estiloDe(e), align: 'izq' },
         b('valor', { ...estiloDe(est.total), visible: !esCocina || p.precioCocina !== false }),
@@ -163,6 +165,18 @@
       if (crudo.tipo === 'qr') bl.texto = String(crudo.texto || '').trim().slice(0, 300);
       if (crudo.tipo === 'linea') bl.caracter = crudo.caracter === '=' ? '=' : '-';
       bloques.push(bl);
+    }
+    // El valor del domicilio lo imprimia la app antes del diseno: a un diseno
+    // guardado sin el se le pone visible donde iba (despues del telefono), y
+    // sale o no igual que el valor total.
+    if (!vistos.has('domicilio')) {
+      vistos.add('domicilio');
+      const total = bloques.find((x) => x.tipo === 'valor');
+      const nuevo = { ...base.bloques.find((x) => x.tipo === 'domicilio'), visible: total ? total.visible : true };
+      let i = -1;
+      for (const t of ['telefono', 'cliente', 'ubicacion']) { i = bloques.findIndex((x) => x.tipo === t); if (i >= 0) break; }
+      if (i < 0) i = bloques.findIndex((x) => x.tipo === 'valor') - 1;
+      bloques.splice(i >= -1 ? i + 1 : bloques.length, 0, nuevo);
     }
     for (const bl of base.bloques) {
       if (TIPOS[bl.tipo].unico && !vistos.has(bl.tipo)) bloques.push({ ...bl, visible: false });
@@ -229,6 +243,25 @@
     return txt ? (conRotulo ? 'Domicilio: ' : '') + txt : '';
   }
 
+  /**
+   * Lo que cuesta el domicilio: el total menos los productos y el servicio,
+   * sumando los descuentos (el subtotal es antes de descuentos). 0 si no es
+   * domicilio o si el pedido no trae el subtotal.
+   */
+  function costoDomicilio(p) {
+    const tipo = p.tipo_entrega || ((p.Barrio && p.Barrio !== 'Restaurante' && p.Barrio !== 'Recoger') ? 'domicilio' : '');
+    if (tipo !== 'domicilio') return 0;
+    if (p.subtotal == null || p.subtotal === '' || !Number.isFinite(Number(p.subtotal))) {
+      const m = Number(p.domicilio_manual);
+      return Number.isFinite(m) && m > 0 ? Math.round(m) : 0;
+    }
+    let desc = p.descuentos;
+    if (typeof desc === 'string') { try { desc = JSON.parse(desc); } catch (e) { desc = []; } }
+    const descuentos = (Array.isArray(desc) ? desc : []).reduce((t, d) => t + (Number(d && d.monto) || 0), 0);
+    const v = Number(p.valor) - Number(p.subtotal) - (Number(p.servicio) || 0) + descuentos;
+    return Number.isFinite(v) && v > 0 ? Math.round(v) : 0;
+  }
+
   // Solo si parece un telefono: "Mostrador" o un id de WhatsApp no lo son.
   function telefonoDe(p) {
     const n = String(p.numero || '').replace(/[\s-]/g, '');
@@ -293,6 +326,15 @@
         case 'nota': if (esNotaUtil(p.nota)) txt(conRotulo(bl, 'Nota: ', p.nota), bl); break;
         case 'fecha': txt(conRotulo(bl, 'Fecha: ', fechaLarga(p.created_at)), bl); break;
         case 'hora': txt(conRotulo(bl, 'Hora: ', horaCorta(p.created_at)), bl); break;
+        case 'domicilio': {
+          // La cuenta ya trae su renglon de domicilio entre los de dinero.
+          if (aviso || c.tipo === 'cuenta') break;
+          const v = costoDomicilio(p);
+          if (!v) break;
+          if (bl.rotulo) txt('Valor domicilio:', bl, { der: fmtPesos(v) });
+          else txt(fmtPesos(v), bl);
+          break;
+        }
         case 'valor': {
           if (aviso) break;
           const rot = c.tipo === 'cuenta' ? 'TOTAL' : 'Valor';
@@ -513,7 +555,7 @@
     if (tipo === 'comanda') {
       const enc = ent === 'mesa' ? 'Mesa 5' : ent === 'recoger' ? 'Para recoger' : 'Domicilio · Palermo';
       return {
-        ...base, valor: ent === 'domicilio' ? 95000 : 90000,
+        ...base, valor: ent === 'domicilio' ? 95000 : 90000, subtotal: 90000,
         pedido: [
           '================================',
           `COCINA  ·  ${enc} · Laura Gomez`,
@@ -640,7 +682,7 @@
     VERSION, TIPOS, CUERPO, ESTILOS_FABRICA, OPCIONES_FABRICA,
     porDefecto, normalizar, bloqueNuevo, opcionesDe,
     armar, lineasDe, paginaHTML, estilosPapel, colsPorAncho,
-    tipoDe, esCuenta, esNotaUtil, fmtPesos, fechaLarga, horaCorta, limpia, muestra, escpos,
+    tipoDe, esCuenta, esNotaUtil, costoDomicilio, fmtPesos, fechaLarga, horaCorta, limpia, muestra, escpos,
     partirPorEstacion, papeles,
   };
 
