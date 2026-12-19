@@ -24,9 +24,12 @@ const { printRaw } = require('./printer');
 const { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, REDIRECT_PORT, PANEL_URL } = require('./config');
 const guardadoSinInternet = require('./sin-internet/guardado');
 const { crearControl } = require('./sin-internet/control');
-// Que sale en la comanda y en la cuenta, en que orden y con que estilo. Es
-// el mismo modulo que usa la ventana de diseno para la vista previa.
-const Plantilla = require('./plantilla');
+// Que sale en la comanda y en la cuenta, en que orden y con que estilo. La
+// que trae la app es el respaldo: desde la 1.4 se usa la que manda el panel
+// (si pasa la prueba), para que los arreglos lleguen sin instalar nada.
+const PlantillaApp = require('./plantilla');
+const Viva = require('./plantilla-viva').crear(PlantillaApp);
+let Plantilla = PlantillaApp;
 
 log.transports.file.level = 'info';
 log.transports.console.level = 'info';
@@ -72,6 +75,8 @@ if (!app.isPackaged && process.env.IAN_CARPETA_DATOS) app.setPath('userData', pr
 const userData = app.getPath('userData');
 const SESSION_FILE = path.join(userData, 'session.json');
 const CONFIG_FILE = path.join(userData, 'config.json');
+// La ultima plantilla que mando el panel ({ version, codigo }), para imprimir igual sin internet.
+const PLANTILLA_FILE = path.join(userData, 'plantilla-panel.json');
 const ICON_PATH = app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, 'build', 'icon.png');
 // Para probar el modo sin internet sin desconectar el PC: --simular-sin-internet (solo fuera del instalador).
 const SIMULAR_SIN_INTERNET = !app.isPackaged && process.argv.includes('--simular-sin-internet');
@@ -109,6 +114,7 @@ function loadConfig() {
   previo = { estilos: c.estilos, logoActivo: c.logoActivo, logoCocina: c.logoCocina, precioCocina: c.precioCocina };
   plantillasPorRest = c.plantillas || {};
   ANCHO = colsPorAncho();
+  cargarPlantillaDelDisco();
   cargarDisenoDelDisco();
 }
 function saveConfig() {
@@ -142,6 +148,28 @@ function guardarPlantilla(tipo, pl) {
   plantillasPorRest[k] = { ...(plantillasPorRest[k] || {}), [t]: limpia };
   saveConfig();
   return limpia;
+}
+
+// ---------- plantilla del panel ----------
+// El panel dice con el diseno que plantilla tiene ({ version, motor }). Si es otra y esta app la sabe usar (mismo
+// motor), se baja una vez, se prueba con los papeles de muestra y se guarda en el disco. Si no pasa la prueba, se
+// sigue con la de la app. Imprimir nunca espera esto: usa la que ya esta.
+function cargarPlantillaDelDisco() {
+  const g = readJson(PLANTILLA_FILE);
+  if (!g.codigo || Viva.version() === g.version) return;
+  if (Viva.usar(g.codigo, g.version)) { Plantilla = Viva.P(); console.log('[plantilla] en uso la del panel', g.version); }
+  else { Viva.volverABase(); Plantilla = PlantillaApp; console.warn('[plantilla] la guardada no paso la prueba; se usa la de la app'); }
+}
+
+async function actualizarPlantilla(info, auth) {
+  if (!info || !info.version || Number(info.motor) !== PlantillaApp.MOTOR) return;
+  if (readJson(PLANTILLA_FILE).version === info.version) return;   // ya esta (sirva o no)
+  const r = await alPanel('/api/impresion/plantilla?v=' + encodeURIComponent(info.version), { headers: auth }, 8000);
+  if (!r.ok) return;
+  const p = await r.json();
+  if (!p || typeof p.codigo !== 'string' || !p.version) return;
+  writeJson(PLANTILLA_FILE, { version: p.version, codigo: p.codigo });
+  cargarPlantillaDelDisco();
 }
 
 // ---------- diseno del panel (sql/85 del panel) ----------
@@ -201,6 +229,7 @@ function bajarDiseno(espera) {
     const r = await alPanel('/api/impresion/diseno?restaurante_id=' + restauranteId, { headers: auth, cache: 'no-store' }, espera);
     if (!r.ok) return;
     let d = await r.json();
+    try { await actualizarPlantilla(d.plantilla, auth); } catch (e) { console.error('[plantilla]', e.message); }
     // Lo de este equipo se sube solo a lo que nadie ha tocado en el panel.
     const propio = disenoPropio();
     const fabrica = d.de_fabrica || { comanda: d.guardado === false, cuenta: d.guardado === false };
@@ -595,21 +624,26 @@ async function imprimirPedido(pedido) {
   const nd = pedido._numeroDia != null ? pedido._numeroDia : await numeroDelDia(pedido);
   // Que papel es (comanda o cuenta) lo dice el propio texto; la plantilla
   // de ese papel decide que sale y en que orden.
-  const tipo = Plantilla.tipoDe(pedido);
-  const pl = plantillaDe(tipo);
   const esPDF = /pdf/i.test(printerName || '');
-
-  const hojas = Plantilla.papeles(pedido, pl, { tipo, restauranteNombre, numeroDia: nd }, partirPorEstacion());
-  const partes = Plantilla.partirPorEstacion(pedido.pedido).length;
-  for (let n = 0; n < hojas.length; n++) {
-    const renglones = hojas[n];
+  // Todo el papel se arma antes de mandar nada: si la plantilla del panel falla, se arma entero con la de la app.
+  const { salidas, partes } = Viva.conRespaldo((P) => {
+    const tipo = P.tipoDe(pedido);
+    const pl = P.normalizar(plantillaDe(tipo), tipo);
+    const hojas = P.papeles(pedido, pl, { tipo, restauranteNombre, numeroDia: nd }, partirPorEstacion());
+    if (!hojas.length) throw new Error('el pedido no dio ningun papel');
+    return {
+      partes: P.partirPorEstacion(pedido.pedido).length,
+      salidas: hojas.map((r) => (modo === 'documento' ? documentoHTML(r, P) : ticketRaw(r, P))),
+    };
+  });
+  for (let n = 0; n < salidas.length; n++) {
     if (modo === 'documento') {
       const parte = partirPorEstacion() && partes > 1 ? (n % partes) + 1 : null;
-      await renderYSalida(documentoHTML(renglones), esPDF, pedido, parte);
+      await renderYSalida(salidas[n], esPDF, pedido, parte);
     } else {
-      printRaw(printerName, ticketRaw(renglones));
+      printRaw(printerName, salidas[n]);
     }
-    if (n < hojas.length - 1) await pausa(400); // aire entre cortes
+    if (n < salidas.length - 1) await pausa(400); // aire entre cortes
   }
 }
 
@@ -640,14 +674,14 @@ async function numeroDelDia(p) {
 
 // ---------- pintor ESC/POS ----------
 // El mismo de Android: vive en plantilla.js.
-function ticketRaw(renglones) {
-  return Buffer.from(Plantilla.escpos(renglones, colsPorAncho(), logoBuf));
+function ticketRaw(renglones, P = Plantilla) {
+  return Buffer.from(P.escpos(renglones, colsPorAncho(), logoBuf));
 }
 
 // ---------- modo DOCUMENTO (driver de Windows / PDF) ----------
 // El mismo HTML de la vista previa. El tamano de letra se calcula para que
 // las columnas del papel quepan en el area imprimible (72 mm en 80, 48 en 58).
-function documentoHTML(renglones) {
+function documentoHTML(renglones, P = Plantilla) {
   const w = anchoMM === 58 ? '58mm' : '80mm';
   const imprimibleMM = anchoMM === 58 ? 48 : 72;
   const fontPx = (imprimibleMM * 96 / 25.4) / colsPorAncho() / 0.6;
@@ -655,8 +689,8 @@ function documentoHTML(renglones) {
     @page { margin:0; }
     html,body { margin:0; padding:0; }
     body { width:${w}; display:flex; justify-content:center; padding-top:4px; }
-    ${Plantilla.estilosPapel(anchoMM, fontPx)}
-  </style></head><body>${Plantilla.paginaHTML(renglones, { anchoMM, logoUrl, logoEscala })}</body></html>`;
+    ${P.estilosPapel(anchoMM, fontPx)}
+  </style></head><body>${P.paginaHTML(renglones, { anchoMM, logoUrl, logoEscala })}</body></html>`;
 }
 async function renderYSalida(html, esPDF, pedido, parte) {
   const w = new BrowserWindow({ show: false, webPreferences: { offscreen: false } });

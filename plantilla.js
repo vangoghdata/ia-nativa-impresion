@@ -17,6 +17,12 @@
 
   const VERSION = 1;
 
+  // El trato con las apps (PC y celular): las funciones que llaman y lo que
+  // devuelven. Las apps bajan esta plantilla del panel y solo usan una con su
+  // mismo MOTOR; si alguna vez cambia el trato, sube este numero y hace falta
+  // version nueva de las apps (mientras tanto siguen con la que traen).
+  const MOTOR = 1;
+
   // ---------- catalogo de bloques ----------
   //  unico:   solo puede estar una vez (los datos del pedido)
   //  estilo:  admite tamano / negrita / alineacion
@@ -43,7 +49,56 @@
     linea:       { nombre: 'Línea', unico: false },
     espacio:     { nombre: 'Espacio', unico: false, estilo: false },
     qr:          { nombre: 'Código QR', unico: false, estilo: false, ayuda: 'Un enlace: tu Instagram, el menú o dónde dejar una reseña' },
+    dato:        { nombre: 'Otro dato del pedido', unico: false, ayuda: 'Escoge el dato y la palabra que va antes' },
   };
+
+  // Los datos del pedido que se pueden poner con el bloque «Otro dato del
+  // pedido». La llave es la columna del pedido. Agregar uno aqui basta: la
+  // plantilla nueva llega sola a las apps desde el panel.
+  const CAMPOS = {
+    medio_pago:           { nombre: 'Medio de pago', rotulo: 'Pago: ', como: 'medio' },
+    pago_cliente:         { nombre: 'Con cuánto paga', rotulo: 'Paga con: ', como: 'pesos' },
+    tipo_entrega:         { nombre: 'Tipo de entrega', rotulo: 'Entrega: ', como: 'entrega' },
+    Barrio:               { nombre: 'Barrio', rotulo: 'Barrio: ' },
+    Direccion:            { nombre: 'Dirección', rotulo: 'Dirección: ' },
+    mesa:                 { nombre: 'Mesa', rotulo: 'Mesa: ' },
+    subtotal:             { nombre: 'Subtotal', rotulo: 'Subtotal: ', como: 'pesos' },
+    servicio:             { nombre: 'Servicio', rotulo: 'Servicio: ', como: 'pesos' },
+    descuentos:           { nombre: 'Descuentos', rotulo: 'Descuentos: ', como: 'descuentos' },
+    cupones:              { nombre: 'Cupones', rotulo: 'Cupones: ' },
+    origen:               { nombre: 'Por dónde llegó', rotulo: 'Llegó por: ', como: 'origen' },
+    cliente_documento:    { nombre: 'Documento del cliente', rotulo: 'Documento: ' },
+    factura_electronica:  { nombre: 'Pidió factura electrónica', rotulo: 'Factura electrónica: ', como: 'si' },
+    envio_ciudad:         { nombre: 'Ciudad de envío', rotulo: 'Ciudad: ' },
+    envio_departamento:   { nombre: 'Departamento de envío', rotulo: 'Departamento: ' },
+    envio_modalidad:      { nombre: 'Modalidad de envío', rotulo: 'Envío: ' },
+    envio_transportadora: { nombre: 'Transportadora', rotulo: 'Transportadora: ' },
+    envio_guia:           { nombre: 'Número de guía', rotulo: 'Guía: ' },
+  };
+  const NOMBRES = {
+    medio: { efectivo: 'Efectivo', transferencia: 'Transferencia', datafono: 'Datáfono', tarjeta: 'Tarjeta' },
+    entrega: { domicilio: 'Domicilio', recoger: 'Para recoger', mesa: 'En la mesa', envio: 'Envío' },
+    origen: { whatsapp: 'WhatsApp', pos: 'Caja', reserva: 'Reserva', web: 'Página web', ia: 'IA conectada' },
+  };
+
+  /** El dato de un bloque «Otro dato del pedido» ya escrito para el papel, o '' si el pedido no lo trae. */
+  function textoDeCampo(p, campo) {
+    const v = p ? p[campo] : null;
+    if (v == null || v === '') return '';
+    const como = (CAMPOS[campo] || {}).como;
+    if (como === 'pesos') { const n = Number(String(v).replace(/[$.\s]/g, '')); return Number.isFinite(n) && n > 0 ? fmtPesos(n) : String(v); }
+    if (como === 'descuentos') {
+      let d = v;
+      if (typeof d === 'string') { try { d = JSON.parse(d); } catch (e) { return ''; } }
+      const t = (Array.isArray(d) ? d : []).reduce((a, x) => a + (Number(x && x.monto) || 0), 0);
+      return t > 0 ? fmtPesos(t) : '';
+    }
+    if (como === 'si') return v === true || v === 'true' ? 'Sí' : '';
+    if (NOMBRES[como]) { const k = String(v).toLowerCase(); return NOMBRES[como][k] || (k.charAt(0).toUpperCase() + k.slice(1)); }
+    if (Array.isArray(v)) return v.filter((x) => x != null && x !== '').join(', ');
+    if (typeof v === 'object') return '';
+    return String(v);
+  }
 
   // Opciones del papel entero. Los valores por defecto son los de siempre.
   const OPCIONES_FABRICA = { lineasFinal: 4, copias: 1 };
@@ -164,6 +219,10 @@
       if (crudo.tipo === 'texto') bl.texto = String(crudo.texto || '').slice(0, 200);
       if (crudo.tipo === 'qr') bl.texto = String(crudo.texto || '').trim().slice(0, 300);
       if (crudo.tipo === 'linea') bl.caracter = crudo.caracter === '=' ? '=' : '-';
+      if (crudo.tipo === 'dato') {
+        bl.campo = /^[A-Za-z_][A-Za-z0-9_]{0,40}$/.test(String(crudo.campo || '')) ? String(crudo.campo) : 'medio_pago';
+        bl.texto = String(crudo.texto == null ? '' : crudo.texto).slice(0, 40);
+      }
       bloques.push(bl);
     }
     // El valor del domicilio lo imprimia la app antes del diseno: a un diseno
@@ -193,6 +252,7 @@
     if (tipo === 'texto') { bl.texto = ''; bl.align = 'centro'; }
     if (tipo === 'linea') bl.caracter = '-';
     if (tipo === 'qr') { bl.texto = ''; bl.align = 'centro'; bl.size = 1; }
+    if (tipo === 'dato') { bl.campo = 'medio_pago'; bl.texto = ''; }
     return bl;
   }
 
@@ -352,6 +412,14 @@
         }
         case 'productos': cuerpo(p, bl, pl.cuerpo, c, out); break;
         case 'qr': if (bl.texto) out.push({ k: 'qr', b: bl.id, t: bl.texto, size: bl.size, align: bl.align }); break;
+        case 'dato': {
+          if (aviso) break;
+          const v = textoDeCampo(p, bl.campo);
+          // La palabra de antes: la que escribio el negocio o, si la dejo vacia, la de ese dato.
+          const rot = String(bl.texto || '').trim() ? String(bl.texto).trim() + ' ' : ((CAMPOS[bl.campo] || {}).rotulo || '');
+          if (v) txt(conRotulo(bl, rot, v), bl);
+          break;
+        }
         default: break;
       }
     }
@@ -557,6 +625,7 @@
       Barrio: ent === 'mesa' ? 'Restaurante' : ent === 'recoger' ? 'Recoger' : 'Palermo',
       Direccion: ent === 'mesa' ? 'Mesa 5' : ent === 'recoger' ? 'Recoge en local' : 'Cl 72 #27-68',
       nota: 'Sin hielo en las limonadas',
+      medio_pago: 'efectivo', pago_cliente: '100000', origen: 'whatsapp', cliente_documento: '1036123456',
       _tipo: tipo, _numeroDia: 12,
     };
 
@@ -687,10 +756,10 @@
   }
 
   const api = {
-    VERSION, TIPOS, CUERPO, ESTILOS_FABRICA, OPCIONES_FABRICA,
+    VERSION, MOTOR, TIPOS, CAMPOS, CUERPO, ESTILOS_FABRICA, OPCIONES_FABRICA,
     porDefecto, normalizar, bloqueNuevo, opcionesDe,
     armar, lineasDe, paginaHTML, estilosPapel, colsPorAncho,
-    tipoDe, esCuenta, esNotaUtil, costoDomicilio, fmtPesos, fechaLarga, horaCorta, limpia, muestra, escpos,
+    tipoDe, esCuenta, esNotaUtil, costoDomicilio, textoDeCampo, fmtPesos, fechaLarga, horaCorta, limpia, muestra, escpos,
     partirPorEstacion, papeles,
   };
 

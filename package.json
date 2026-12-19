@@ -1,6 +1,6 @@
 {
   "name": "ia-nativa-impresion",
-  "version": "1.3.3",
+  "version": "1.4.0",
   "description": "IA Nativa: imprime los pedidos del panel y sigue tomando pedidos cuando no hay internet.",
   "author": "IA Nativa",
   "main": "main.js",
@@ -32,6 +32,7 @@
       "printer.js",
       "config.js",
       "plantilla.js",
+      "plantilla-viva.js",
       "ui/**",
       "sin-internet/**"
     ],
